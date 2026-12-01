@@ -2,8 +2,20 @@
  * LifeLens Daily Entries API Module
  */
 
-import { apiGet, apiPost, apiPut, apiDelete, fetchWithTimeout, getBaseUrl, getAccessToken } from './client';
-import type { DailyEntry, DailyEntryCreate, DailyEntryUpdate, CsvUploadResponse } from '@/src/types/api.types';
+import {
+  apiGet,
+  apiPost,
+  apiPut,
+  apiDelete,
+  fetchWithAuthRetry,
+  handleResponseError,
+} from './client';
+import type {
+  DailyEntry,
+  DailyEntryCreate,
+  DailyEntryUpdate,
+  CsvUploadResponse,
+} from '@/src/types/api.types';
 import { queryCache } from '@/src/utils/queryCache';
 
 export const entriesApi = {
@@ -11,6 +23,7 @@ export const entriesApi = {
     const res = await apiPost<{ entry_id: string }>('/api/entries/', data);
     queryCache.invalidate('dashboard');
     queryCache.invalidate('entries');
+    queryCache.invalidate('analytics:');
     return res;
   },
 
@@ -49,6 +62,7 @@ export const entriesApi = {
     const res = await apiPut<DailyEntry>(`/api/entries/${date}`, data);
     queryCache.invalidate('dashboard');
     queryCache.invalidate('entries');
+    queryCache.invalidate('analytics:');
     return res;
   },
 
@@ -56,20 +70,25 @@ export const entriesApi = {
     await apiDelete(`/api/entries/${date}`);
     queryCache.invalidate('dashboard');
     queryCache.invalidate('entries');
+    queryCache.invalidate('analytics:');
   },
 
   uploadCsv: async (file: File): Promise<CsvUploadResponse> => {
     const formData = new FormData();
     formData.append('file', file);
-    const token = getAccessToken();
-    const res = await fetchWithTimeout(`${getBaseUrl()}/api/entries/upload-csv`, {
-      method: 'POST',
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-      body: formData,
-    });
-    if (!res.ok) throw new Error(`CSV upload failed: ${res.status}`);
+    const res = await fetchWithAuthRetry(
+      '/api/entries/upload-csv',
+      (headers) => ({
+        method: 'POST',
+        headers,
+        body: formData,
+      }),
+      { omitContentType: true }
+    );
+    if (!res.ok) await handleResponseError('POST', '/api/entries/upload-csv', res);
     queryCache.invalidate('dashboard');
     queryCache.invalidate('entries');
+    queryCache.invalidate('analytics:');
     return res.json();
   },
 };

@@ -6,7 +6,9 @@
 
 export interface TokenResponse {
   access_token: string;
+  refresh_token?: string;
   token_type: string;
+  expires_in?: number;
   user_id: string;
 }
 
@@ -15,7 +17,48 @@ export interface User {
   email: string;
   full_name: string | null;
   timezone?: string;
+  is_verified?: boolean;
+  has_completed_onboarding?: boolean;
+  monthly_budget?: number;
+  currency?: string;
+  sleep_target_hours?: number;
+  step_goal?: number;
+  daily_reminder_enabled?: boolean;
+  daily_reminder_time?: string;
   created_at: string;
+}
+
+export interface UserSettingsUpdate {
+  full_name?: string | null;
+  timezone?: string;
+  monthly_budget?: number;
+  currency?: string;
+  has_completed_onboarding?: boolean;
+  sleep_target_hours?: number;
+  step_goal?: number;
+  daily_reminder_enabled?: boolean;
+  daily_reminder_time?: string;
+}
+
+export interface RegisterExtras {
+  timezone?: string;
+  monthly_budget?: number;
+  currency?: string;
+  sleep_target_hours?: number;
+  step_goal?: number;
+  daily_reminder_enabled?: boolean;
+  daily_reminder_time?: string;
+}
+
+export interface DemoDataSeedResponse {
+  seeded_days: number;
+  total_days: number;
+  message: string;
+}
+
+export interface DemoDataClearResponse {
+  deleted_entries: number;
+  message: string;
 }
 
 // ── Daily Entries ────────────────────────────────────────────────────────────
@@ -123,6 +166,7 @@ export interface CsvUploadResponse {
 // ── Analytics ────────────────────────────────────────────────────────────────
 
 export interface DashboardResponse {
+  days_tracked?: number;
   life_score: number;
   life_score_change_from_yesterday: number;
   life_score_components: {
@@ -245,6 +289,7 @@ export interface TransactionSummary {
   daily_burn_rate?: number;
   projected_eom_spend?: number;
   monthly_budget?: number;
+  currency?: string;
   budget_remaining?: number;
   budget_run_rate_status?: string;
 }
@@ -294,8 +339,8 @@ export interface SleepInterval {
   id: string;
   user_id: string;
   start_time: string; // ISO 8601
-  end_time: string;   // ISO 8601
-  stage: string;      // 'core' | 'deep' | 'rem' | 'awake' | 'in_bed'
+  end_time: string; // ISO 8601
+  stage: string; // 'core' | 'deep' | 'rem' | 'awake' | 'in_bed'
   duration_minutes: number;
   created_at: string;
 }
@@ -309,6 +354,8 @@ export interface SleepIntervalCreate {
 
 export interface SleepIntervalBatchCreate {
   intervals: SleepIntervalCreate[];
+  resting_heart_rate?: number | null;
+  auto_merge_daily_entry?: boolean;
 }
 
 export interface SleepSummaryResponse {
@@ -339,7 +386,7 @@ export interface WorkoutSession {
   user_id: string;
   activity_type: string;
   start_time: string; // ISO 8601
-  end_time: string;   // ISO 8601
+  end_time: string; // ISO 8601
   duration_minutes: number;
   calories_burned?: number | null;
   steps?: number | null;
@@ -379,7 +426,7 @@ export interface FocusStudySession {
   user_id: string;
   subject_or_task: string;
   start_time: string; // ISO 8601
-  end_time: string;   // ISO 8601
+  end_time: string; // ISO 8601
   duration_minutes: number;
   self_reported_focus: number; // 1-5
   distraction_count: number;
@@ -476,12 +523,7 @@ export interface HabitWithStreak {
 export type ExperimentStatus = 'DRAFT' | 'ACTIVE' | 'COMPLETED' | 'ABANDONED';
 
 export type ExperimentOutcome =
-  | 'PENDING'
-  | 'SUCCESS'
-  | 'PARTIAL_SUCCESS'
-  | 'INCONCLUSIVE'
-  | 'NO_EFFECT'
-  | 'NEGATIVE';
+  'PENDING' | 'SUCCESS' | 'PARTIAL_SUCCESS' | 'INCONCLUSIVE' | 'NO_EFFECT' | 'NEGATIVE';
 
 export interface Experiment {
   id: string;
@@ -494,7 +536,7 @@ export interface Experiment {
   intervention_rule: string;
   duration_days: number;
   start_date: string; // YYYY-MM-DD
-  end_date: string;   // YYYY-MM-DD
+  end_date: string; // YYYY-MM-DD
   baseline_start: string;
   baseline_end: string;
   baseline_mean: number | null;
@@ -638,6 +680,9 @@ export interface ExperimentTemplate {
   target_metric: string;
   desired_direction: 'INCREASE' | 'DECREASE';
   duration_days: number;
+  difficulty?: 'Easy' | 'Moderate' | 'Challenging' | string;
+  estimated_time_commitment?: string;
+  what_it_tracks?: string;
   intervention_rule: string;
   hypothesis: string;
   scientific_rationale: string;
@@ -725,11 +770,13 @@ export interface VoiceSynthesizeRequest {
 }
 
 export interface VoiceSynthesizeResponse {
-  audio_base64: string;
+  audio_base64: string | null;
   format: string;
   mime_type: string;
   duration_estimate_seconds: number;
   cleaned_text: string;
+  tts_available?: boolean;
+  unavailable_reason?: string | null;
 }
 
 export interface VoiceChatResponse {
@@ -740,6 +787,8 @@ export interface VoiceChatResponse {
   spoken_text: string;
   audio_base64?: string | null;
   format: string;
+  tts_available?: boolean;
+  tts_error?: string | null;
   tool_calls?: ToolCallRecord[];
   cards?: ChatCardPayload[];
   disclaimer?: string | null;
@@ -749,6 +798,7 @@ export interface VoiceChatResponse {
 // ── Automated Device Connectors & Native Ingestion (Phase 5) ────────────────
 
 export type DataConnectorType =
+  | 'NATIVE'
   | 'APPLE_HEALTH'
   | 'GOOGLE_HEALTH_CONNECT'
   | 'DEVICE_USAGE'
@@ -793,16 +843,22 @@ export interface HealthSleepInterval {
 
 export interface HealthIngestPayload {
   date: string; // YYYY-MM-DD
-  source: 'APPLE_HEALTH' | 'GOOGLE_HEALTH_CONNECT' | 'MANUAL';
-  sleep_hours: number;
-  sleep_quality: number;
+  source: 'APPLE_HEALTH' | 'GOOGLE_HEALTH_CONNECT' | 'NATIVE' | 'MANUAL';
+  source_app?: string | null;
+  // Every metric is optional: a pedometer sync sends only steps.
+  sleep_hours?: number | null;
+  sleep_quality?: number | null;
   sleep_bedtime?: string | null;
   sleep_intervals?: HealthSleepInterval[];
-  steps: number;
+  steps?: number | null;
   active_minutes?: number | null;
   calories_burned?: number | null;
   resting_heart_rate?: number | null;
   auto_merge_daily_entry?: boolean;
+}
+
+export interface HealthBatchIngestPayload {
+  records: HealthIngestPayload[];
 }
 
 export interface UsageSessionItem {
@@ -861,7 +917,8 @@ export interface SyncResultResponse {
 
 export type RiskLevel = 'LOW' | 'MODERATE' | 'HIGH' | 'CRITICAL';
 export type BudgetRiskStatus = 'ON_TRACK' | 'CAUTION' | 'OVERRUN_IMMINENT' | 'DEFICIT_EXCEEDED';
-export type CircadianStatus = 'STABLE' | 'PHASE_DELAY' | 'PHASE_ADVANCE' | 'IRREGULAR_SOCIAL_JETLAG';
+export type CircadianStatus =
+  'STABLE' | 'PHASE_DELAY' | 'PHASE_ADVANCE' | 'IRREGULAR_SOCIAL_JETLAG';
 
 export interface WorkoutSkipForecast {
   probability: number;
@@ -894,6 +951,7 @@ export interface BudgetOverrunForecast {
   recommended_daily_cap: number;
   top_discretionary_categories: BudgetDiscretionaryCategory[];
   actionable_advice: string;
+  currency?: string;
 }
 
 export interface CircadianDriftForecast {

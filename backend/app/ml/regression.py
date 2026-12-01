@@ -7,9 +7,16 @@ Fixes applied:
   - confidence interval clipped to [0, 100]
 """
 
-from app.ml.base import MODELS_DIR
+from app.ml.base import (
+    MODELS_DIR,
+    _safe_model_dest,
+    _safe_user_segment,
+    ensure_local_model,
+    safe_joblib_dump,
+    safe_joblib_load,
+    save_model_artifact,
+)
 
-import joblib
 import numpy as np
 import pandas as pd
 from sklearn.ensemble import RandomForestRegressor
@@ -75,12 +82,16 @@ def train_regression_pipeline(df: pd.DataFrame, user_id: str) -> dict:
         [round(float(v) * 100, 1) for v in pipe.named_steps['rf'].feature_importances_],
     ))
 
+    safe_uid = _safe_user_segment(user_id)
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-    model_path = MODELS_DIR / f"rf_{user_id}.joblib"
-    joblib.dump(pipe, model_path)
+    model_path = _safe_model_dest(f"rf_{safe_uid}.joblib")
+    safe_joblib_dump(pipe, model_path)
+    meta = save_model_artifact(model_path, "rf_regressor", safe_uid)
 
     return {
         'model_path':          str(model_path),
+        'model_version':       meta['model_version'],
+        'trained_at':          meta['trained_at'],
         'rmse_mean':           round(float(np.mean(rmse_scores)), 2),
         'rmse_std':            round(float(np.std(rmse_scores)), 2),
         'n_samples':           len(df_clean),
@@ -93,8 +104,9 @@ def predict_tomorrow(today_features: pd.DataFrame, user_id: str) -> dict:
     Predict next-day productivity.
     FIX: returns empty dict with reason if any required feature is NaN.
     """
-    model_path = MODELS_DIR / f"rf_{user_id}.joblib"
-    if not model_path.exists():
+    safe_uid = _safe_user_segment(user_id)
+    model_path = _safe_model_dest(f"rf_{safe_uid}.joblib")
+    if not ensure_local_model(model_path, user_id=safe_uid):
         return {}
 
     # FIX: guard for NaN lag features (insufficient history for some columns)
@@ -106,7 +118,7 @@ def predict_tomorrow(today_features: pd.DataFrame, user_id: str) -> dict:
             'predicted_productivity': None,
         }
 
-    pipe = joblib.load(model_path)
+    pipe = safe_joblib_load(model_path)
     rf   = pipe.named_steps['rf']
 
     X_scaled   = pipe.named_steps['scaler'].transform(X)
@@ -145,4 +157,4 @@ def predict_tomorrow(today_features: pd.DataFrame, user_id: str) -> dict:
 
 
 def model_exists(user_id: str) -> bool:
-    return (MODELS_DIR / f"rf_{user_id}.joblib").exists()
+    return ensure_local_model(MODELS_DIR / f"rf_{user_id}.joblib", user_id=user_id)

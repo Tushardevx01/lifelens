@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -20,7 +20,8 @@ export default function ModalScreen() {
         <Text style={styles.badge}>INTELLIGENCE ENGINE v2.4.0</Text>
 
         <Text style={styles.description}>
-          LifeLens correlates biometric telemetry, focus sessions, screen time, and finances to synthesize predictive lifestyle intelligence and personalized behavioral interventions.
+          LifeLens correlates biometric telemetry, focus sessions, screen time, and finances to
+          synthesize predictive lifestyle intelligence and personalized behavioral interventions.
         </Text>
 
         <View style={styles.featuresList}>

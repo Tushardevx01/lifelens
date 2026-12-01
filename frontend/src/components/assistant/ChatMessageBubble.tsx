@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -53,7 +53,9 @@ export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
       return (
         <View key={idx} style={[styles.textLineRow, isBullet && styles.bulletRow]}>
           {isBullet ? <Text style={styles.bulletDot}>•</Text> : null}
-          <Text style={[styles.messageText, isUser ? styles.userMessageText : styles.asstMessageText]}>
+          <Text
+            style={[styles.messageText, isUser ? styles.userMessageText : styles.asstMessageText]}
+          >
             {parts.map((part, pIdx) => {
               if (part && part.startsWith('**') && part.endsWith('**')) {
                 return (
@@ -141,9 +143,7 @@ export function ChatMessageBubble({ message }: ChatMessageBubbleProps) {
         ) : null}
 
         {/* Message Content */}
-        <View style={styles.contentWrapper}>
-          {renderFormattedText(message?.content || '')}
-        </View>
+        <View style={styles.contentWrapper}>{renderFormattedText(message?.content || '')}</View>
 
         {/* Interactive Mini-Cards */}
         {Array.isArray(message.cards) && message.cards.length > 0 ? (

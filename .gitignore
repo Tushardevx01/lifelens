@@ -9,14 +9,18 @@ dist/
 web-build/
 expo-env.d.ts
 
-# Native
+# Native & Signing Credentials
 .kotlin/
 *.orig.*
 *.jks
+*.keystore
+!frontend/android/app/debug.keystore
 *.p8
 *.p12
 *.key
 *.mobileprovision
+credentials.json
+google-play-service-account.json
 
 # Metro
 .metro-health-check*
@@ -32,7 +36,9 @@ yarn-error.*
 
 # local env files
 .env
+.env.prod
 .env*.local
+deploy/backups/
 
 # typescript
 *.tsbuildinfo
@@ -59,6 +65,13 @@ backend/models/*.json
 *.db-wal
 *.sqlite
 *.sqlite3
+
+# Datasets (large raw external data)
+datasets/human_rhythms/
+datasets/studentlife/
+datasets/**/*.zip
+datasets/**/*.tar.bz2
+datasets/**/*.xlsx
 
 # Local/nested repos
 LifeLens-AI/

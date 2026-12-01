@@ -8,11 +8,9 @@ import 'react-native-reanimated';
 
 import { authEvents } from '@/src/services/authEvents';
 import { offlineSyncService } from '@/src/services/offlineSyncService';
-import { syncOfflineMutations } from '@/src/services/api';
+import { registerBackgroundSyncTask } from '@/src/services/backgroundSyncTask';
 
-export {
-  ErrorBoundary,
-} from 'expo-router';
+export { ErrorBoundary } from 'expo-router';
 
 export const unstable_settings = {
   anchor: 'login',
@@ -49,20 +47,27 @@ function RootLayoutNav() {
   const segments = useSegments();
 
   useEffect(() => {
-    // 1. Initialize offline sync engine
+    // 1. Initialize offline sync engine & OS-managed background fetch
     offlineSyncService.initialize().catch(() => {});
+    registerBackgroundSyncTask().catch(() => false);
 
     // 2. Automatically drain offline outbox mutations upon network reconnection
     const unsubscribeReconnect = offlineSyncService.onReconnect(() => {
-      syncOfflineMutations().catch((err) => {
-        console.warn('[OfflineSync] Automatic reconnection reconciliation error:', err);
-      });
+      import('@/src/services/api')
+        .then(({ syncOfflineMutations }) => syncOfflineMutations())
+        .catch((err) => {
+          console.warn('[OfflineSync] Automatic reconnection reconciliation error:', err);
+        });
     });
 
     // 3. Listen for global HTTP 401/403 session expiration
     const unsubscribeAuth = authEvents.onUnauthorized(() => {
       const currentRoute = segments.join('/');
-      if (!currentRoute.includes('login') && !currentRoute.includes('signup')) {
+      if (
+        !currentRoute.includes('login') &&
+        !currentRoute.includes('signup') &&
+        !currentRoute.includes('welcome')
+      ) {
         console.warn('[Session] Session expired or unauthorized, safely redirecting to /login');
         router.replace('/login');
       }
@@ -78,8 +83,10 @@ function RootLayoutNav() {
     <>
       <StatusBar style="light" />
       <Stack screenOptions={{ headerShown: false }}>
+        <Stack.Screen name="welcome" />
         <Stack.Screen name="login" />
         <Stack.Screen name="signup" />
+        <Stack.Screen name="onboarding" />
         <Stack.Screen name="(tabs)" />
         <Stack.Screen name="chat" options={{ presentation: 'modal' }} />
         <Stack.Screen name="modal" options={{ presentation: 'modal' }} />

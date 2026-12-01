@@ -1,5 +1,8 @@
 import uuid
 import hashlib
+import json
+import logging
+import math
 from datetime import date, datetime, time, timezone
 from sqlalchemy import select, and_, func, desc
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -22,8 +25,10 @@ from app.utils.ingestion_utils import (
     parse_csv_statement as parse_csv_statement_rows,
     verify_hmac_sha256,
 )
+from app.services import telemetry_service
 from app.schemas.ingestion import (
     HealthIngestPayload,
+    HealthBatchIngestPayload,
     UsageIngestPayload,
     SmsIngestPayload,
     StatementIngestPayload,
@@ -32,8 +37,10 @@ from app.schemas.ingestion import (
 )
 
 settings = get_settings()
+logger = logging.getLogger("lifelens.ingestion")
 
 DEFAULT_CONNECTORS = [
+    DataConnectorType.NATIVE.value,
     DataConnectorType.APPLE_HEALTH.value,
     DataConnectorType.GOOGLE_HEALTH_CONNECT.value,
     DataConnectorType.DEVICE_USAGE.value,
@@ -67,7 +74,7 @@ async def get_or_create_connectors(db: AsyncSession, user_id: str) -> list[DataC
                 user_id=uid,
                 connector_type=c_type,
                 status=DataConnectorStatus.DISCONNECTED.value,
-                is_enabled=True,
+                is_enabled=False,
                 sync_frequency_minutes=360,
                 total_records_synced=0,
             )
@@ -117,17 +124,26 @@ async def toggle_connector(
 # 2. HealthKit & Health Connect Ingestion
 # ============================================================================
 
-async def ingest_health_data(
-    db: AsyncSession, user_id: str, payload: HealthIngestPayload
-) -> SyncResultResponse:
+async def _apply_health_record(
+    db: AsyncSession, uid: uuid.UUID, payload: HealthIngestPayload
+) -> tuple[str, int, int, int]:
     """
-    Ingests normalized sleep, activity, and vital metrics from Apple Health / Google Health Connect.
-    Automatically merges into DailyEntry if requested.
+    Applies a single HealthIngestPayload to DailyEntry and SleepInterval without
+    committing or writing connector logs. Returns (source_type, entries_updated,
+    stored_intervals, dedup_intervals).
     """
-    uid = _to_uuid(user_id)
-    synced_at = datetime.now(timezone.utc)
     bedtime = _parse_bedtime(payload.sleep_bedtime)
     entries_updated = 0
+
+    source_type = payload.source.upper()
+    if source_type not in (
+        DataConnectorType.NATIVE.value,
+        DataConnectorType.APPLE_HEALTH.value,
+        DataConnectorType.GOOGLE_HEALTH_CONNECT.value,
+    ):
+        # MANUAL and unknown sources belong to LifeLens' own tracker. Never
+        # report them as Apple Health.
+        source_type = DataConnectorType.NATIVE.value
 
     if payload.auto_merge_daily_entry:
         stmt = select(DailyEntry).where(
@@ -137,11 +153,14 @@ async def ingest_health_data(
         entry = result.scalar_one_or_none()
 
         if entry:
-            entry.sleep_hours = payload.sleep_hours
-            entry.sleep_quality = payload.sleep_quality
+            if payload.sleep_hours is not None:
+                entry.sleep_hours = payload.sleep_hours
+            if payload.sleep_quality is not None:
+                entry.sleep_quality = payload.sleep_quality
             if bedtime is not None:
                 entry.sleep_bedtime = bedtime
-            entry.steps = payload.steps
+            if payload.steps is not None:
+                entry.steps = payload.steps
             if payload.active_minutes is not None:
                 entry.active_minutes = payload.active_minutes
             if payload.calories_burned is not None:
@@ -153,10 +172,10 @@ async def ingest_health_data(
                 id=uuid.uuid4(),
                 user_id=uid,
                 date=payload.date,
-                sleep_hours=payload.sleep_hours,
-                sleep_quality=payload.sleep_quality,
+                sleep_hours=payload.sleep_hours if payload.sleep_hours is not None else 0.0,
+                sleep_quality=payload.sleep_quality if payload.sleep_quality is not None else 3,
                 sleep_bedtime=bedtime,
-                steps=payload.steps,
+                steps=payload.steps if payload.steps is not None else 0,
                 active_minutes=payload.active_minutes,
                 calories_burned=payload.calories_burned,
                 resting_heart_rate=payload.resting_heart_rate,
@@ -167,12 +186,20 @@ async def ingest_health_data(
             db.add(entry)
         entries_updated = 1
 
-    # Ingest granular sleep intervals if provided
+    # Granular sleep intervals: derive duration from the timestamps, dedupe
+    # retries, then roll up so DailyEntry agrees with the sleep summary.
     stored_intervals = 0
+    dedup_intervals = 0
     if payload.sleep_intervals:
+        min_start = min(ensure_utc(i.start_time) for i in payload.sleep_intervals)
+        max_start = max(ensure_utc(i.start_time) for i in payload.sleep_intervals)
         existing_res = await db.execute(
             select(SleepInterval).where(
-                and_(SleepInterval.user_id == uid, SleepInterval.date == payload.date)
+                and_(
+                    SleepInterval.user_id == uid,
+                    SleepInterval.start_time >= min_start,
+                    SleepInterval.start_time <= max_start,
+                )
             )
         )
         existing_keys = {
@@ -180,72 +207,189 @@ async def ingest_health_data(
             for i in existing_res.scalars().all()
         }
         for interval in payload.sleep_intervals:
-            try:
-                start_dt = datetime.fromisoformat(interval.start_time.replace("Z", "+00:00")) if isinstance(interval.start_time, str) else interval.start_time
-                end_dt = datetime.fromisoformat(interval.end_time.replace("Z", "+00:00")) if isinstance(interval.end_time, str) else interval.end_time
-                key = (ensure_utc(start_dt), ensure_utc(end_dt), interval.stage.upper())
-                if key in existing_keys:
-                    continue
-                dur_mins = max(0, int((end_dt - start_dt).total_seconds() / 60))
-                s_rec = SleepInterval(
+            start_dt = ensure_utc(interval.start_time)
+            end_dt = ensure_utc(interval.end_time)
+            stage = interval.stage.upper()
+            key = (start_dt, end_dt, stage)
+            if key in existing_keys:
+                dedup_intervals += 1
+                continue
+            dur_mins = int((end_dt - start_dt).total_seconds() // 60)
+            if dur_mins <= 0:
+                continue
+            db.add(
+                SleepInterval(
                     id=uuid.uuid4(),
                     user_id=uid,
                     date=payload.date,
-                    stage=interval.stage.upper(),
+                    stage=stage,
                     start_time=start_dt,
                     end_time=end_dt,
                     duration_minutes=dur_mins,
                 )
-                db.add(s_rec)
-                existing_keys.add(key)
-                stored_intervals += 1
-            except Exception:
-                pass
+            )
+            existing_keys.add(key)
+            stored_intervals += 1
 
-    records_ingested = entries_updated + stored_intervals
+        if stored_intervals and payload.auto_merge_daily_entry:
+            await db.flush()
+            await telemetry_service._rollup_sleep_intervals(
+                db, uid, payload.date, resting_hr=payload.resting_heart_rate
+            )
+            entries_updated = 1
 
-    # Update connector state
-    source_type = payload.source.upper()
-    if source_type not in (DataConnectorType.APPLE_HEALTH.value, DataConnectorType.GOOGLE_HEALTH_CONNECT.value):
-        source_type = DataConnectorType.APPLE_HEALTH.value
+    return source_type, entries_updated, stored_intervals, dedup_intervals
 
+
+async def _upsert_connector_and_log(
+    db: AsyncSession,
+    uid: uuid.UUID,
+    source_type: str,
+    synced_at: datetime,
+    records_ingested: int,
+    dedup_count: int,
+    details: dict,
+) -> None:
     c_stmt = select(DataConnector).where(
         and_(DataConnector.user_id == uid, DataConnector.connector_type == source_type)
     )
     c_res = await db.execute(c_stmt)
     connector = c_res.scalar_one_or_none()
-    if connector:
-        connector.status = DataConnectorStatus.CONNECTED.value
-        connector.last_sync_at = synced_at
-        connector.total_records_synced += 1
-        connector.error_message = None
+    if not connector:
+        connector = DataConnector(
+            id=uuid.uuid4(),
+            user_id=uid,
+            connector_type=source_type,
+            status=DataConnectorStatus.CONNECTED.value,
+            is_enabled=True,
+            sync_frequency_minutes=360,
+            total_records_synced=0,
+        )
+        db.add(connector)
+    connector.status = DataConnectorStatus.CONNECTED.value
+    connector.last_sync_at = synced_at
+    connector.total_records_synced += records_ingested
+    connector.error_message = None
 
-    # Log sync audit
+    # A zero-record sync is a successful no-op, not a failure.
     log = ConnectorSyncLog(
         id=uuid.uuid4(),
-        connector_id=connector.id if connector else None,
+        connector_id=connector.id,
         user_id=uid,
         connector_type=source_type,
-        status=SyncLogStatus.SUCCESS.value if records_ingested else SyncLogStatus.FAILED.value,
+        status=SyncLogStatus.SUCCESS.value,
         records_ingested=records_ingested,
-        records_deduplicated=0,
-        details_json=f'{{"date":"{payload.date}","sleep_hours":{payload.sleep_hours},"steps":{payload.steps},"resting_heart_rate":{payload.resting_heart_rate}}}',
+        records_deduplicated=dedup_count,
+        details_json=json.dumps(details),
     )
     db.add(log)
+
+
+async def ingest_health_data(
+    db: AsyncSession, user_id: str, payload: HealthIngestPayload
+) -> SyncResultResponse:
+    """
+    Ingests normalized sleep, activity, and vital metrics from a device tracker.
+
+    Every metric is optional, so a payload only touches the fields it actually
+    carries: a pedometer sync must not erase sleep, and a sleep sync must not
+    erase steps. Granular sleep intervals always win over a scalar
+    ``sleep_hours`` because their durations are derived from timestamps.
+    """
+    uid = _to_uuid(user_id)
+    from app.models.user import User
+    user_exists = await db.execute(select(User.id).where(User.id == uid))
+    if user_exists.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target user not found.",
+        )
+
+    synced_at = datetime.now(timezone.utc)
+    source_type, entries_updated, stored_intervals, dedup_intervals = await _apply_health_record(
+        db, uid, payload
+    )
+    records_ingested = entries_updated + stored_intervals
+    details = {
+        "date": str(payload.date),
+        "source_app": payload.source_app,
+        "sleep_hours": payload.sleep_hours,
+        "steps": payload.steps,
+        "resting_heart_rate": payload.resting_heart_rate,
+        "sleep_intervals": stored_intervals,
+    }
+    await _upsert_connector_and_log(
+        db, uid, source_type, synced_at, records_ingested, dedup_intervals, details
+    )
     await db.commit()
 
     return SyncResultResponse(
         success=records_ingested > 0,
         connector_type=source_type,
         records_ingested=records_ingested,
-        records_deduplicated=0,
+        records_deduplicated=dedup_intervals,
         daily_entries_updated=entries_updated,
-        details={
-            "date": str(payload.date),
-            "sleep_hours": payload.sleep_hours,
-            "steps": payload.steps,
-            "resting_heart_rate": payload.resting_heart_rate,
-        },
+        details=details,
+        synced_at=synced_at,
+    )
+
+
+async def ingest_health_batch(
+    db: AsyncSession, user_id: str, payload: HealthBatchIngestPayload
+) -> SyncResultResponse:
+    """
+    Batch-ingests multiple daily HealthIngestPayload records (e.g. 7 or 30 days
+    from Android Health Connect / Google Fit) in a single transaction.
+    """
+    uid = _to_uuid(user_id)
+    from app.models.user import User
+    user_exists = await db.execute(select(User.id).where(User.id == uid))
+    if user_exists.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target user not found.",
+        )
+
+    synced_at = datetime.now(timezone.utc)
+    total_entries = 0
+    total_intervals = 0
+    total_dedup = 0
+    primary_source = DataConnectorType.GOOGLE_HEALTH_CONNECT.value
+    source_apps: set[str] = set()
+    dates: list[str] = []
+
+    for idx, record in enumerate(payload.records):
+        src, entries_updated, stored_intervals, dedup_intervals = await _apply_health_record(
+            db, uid, record
+        )
+        if idx == 0:
+            primary_source = src
+        total_entries += entries_updated
+        total_intervals += stored_intervals
+        total_dedup += dedup_intervals
+        if record.source_app:
+            source_apps.add(record.source_app)
+        dates.append(str(record.date))
+
+    records_ingested = total_entries + total_intervals
+    details = {
+        "days_processed": len(payload.records),
+        "date_range": [min(dates), max(dates)] if dates else [],
+        "source_apps": sorted(source_apps),
+        "sleep_intervals": total_intervals,
+    }
+    await _upsert_connector_and_log(
+        db, uid, primary_source, synced_at, records_ingested, total_dedup, details
+    )
+    await db.commit()
+
+    return SyncResultResponse(
+        success=records_ingested > 0 or total_dedup > 0,
+        connector_type=primary_source,
+        records_ingested=records_ingested,
+        records_deduplicated=total_dedup,
+        daily_entries_updated=total_entries,
+        details=details,
         synced_at=synced_at,
     )
 
@@ -262,6 +406,14 @@ async def ingest_device_usage_data(
     Deduplicates sessions, identifies circadian late-night screen time, and updates DailyEntry.
     """
     uid = _to_uuid(user_id)
+    from app.models.user import User
+    user_exists = await db.execute(select(User.id).where(User.id == uid))
+    if user_exists.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target user not found.",
+        )
+
     synced_at = datetime.now(timezone.utc)
     ingested_count = 0
     dedup_count = 0
@@ -394,6 +546,14 @@ async def ingest_sms_transactions(
     financial_transactions, and recalculates DailyEntry.daily_spend for all affected dates.
     """
     uid = _to_uuid(user_id)
+    from app.models.user import User
+    user_exists = await db.execute(select(User.id).where(User.id == uid))
+    if user_exists.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target user not found.",
+        )
+
     synced_at = datetime.now(timezone.utc)
     ingested_count = 0
     dedup_count = 0
@@ -556,7 +716,7 @@ async def ingest_statement_data(
 
     if not items:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail="No valid debit transactions found in bank statement."
         )
 
@@ -669,35 +829,123 @@ def verify_webhook_signature(payload_bytes: bytes, signature_header: str | None)
     return verify_hmac_sha256(payload_bytes, signature_header, settings.FINANCIAL_WEBHOOK_SECRET)
 
 
+_WEBHOOK_REPLAY_TTL_SEC = 600
+_mem_webhook_nonces: dict[str, float] = {}
+_MAX_MEM_WEBHOOK_NONCES = 5000
+
+
+async def _claim_webhook_delivery(raw_body: bytes, signature_header: str | None) -> bool:
+    """Claim a webhook delivery atomically to prevent replay attacks within the TTL window."""
+    import time
+    from app.cache.redis_client import get_redis_client, mark_redis_failure
+
+    digest = hashlib.sha256(raw_body + b"|" + (signature_header or "").encode("utf-8")).hexdigest()
+    client = await get_redis_client()
+    if client is not None:
+        try:
+            acquired = await client.set(f"webhook_replay:{digest}", "1", ex=_WEBHOOK_REPLAY_TTL_SEC, nx=True)
+            return bool(acquired)
+        except Exception:
+            mark_redis_failure()
+
+    now = time.monotonic()
+    expired = [k for k, exp in _mem_webhook_nonces.items() if exp < now]
+    for k in expired:
+        _mem_webhook_nonces.pop(k, None)
+    if digest in _mem_webhook_nonces:
+        return False
+    if len(_mem_webhook_nonces) >= _MAX_MEM_WEBHOOK_NONCES:
+        oldest = min(_mem_webhook_nonces, key=lambda k: _mem_webhook_nonces[k])
+        _mem_webhook_nonces.pop(oldest, None)
+    _mem_webhook_nonces[digest] = now + _WEBHOOK_REPLAY_TTL_SEC
+    return True
+
+
 async def process_financial_webhook(
     db: AsyncSession,
     user_id: str,
     payload: WebhookPayload,
     raw_body: bytes,
     signature_header: str | None,
+    client_ip: str = "unknown",
+    timestamp_header: str | None = None,
 ) -> SyncResultResponse:
     """
-    Validates webhook signature and ingests institutional transactions from Plaid or Finvu AA.
+    Validates webhook signature, optional timestamp skew, replay protection, and ingests
+    institutional transactions from Plaid or Finvu AA.
     """
     if not verify_webhook_signature(raw_body, signature_header):
+        reason = "missing_signature" if not signature_header else "invalid_signature"
+        logger.warning(
+            "Webhook signature rejected (reason=%s, ip=%s, user_id=%s)",
+            reason,
+            client_ip,
+            user_id,
+        )
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
+            status_code=status.HTTP_403_FORBIDDEN,
             detail="Invalid or missing webhook signature."
         )
 
-    uid = _to_uuid(user_id)
+    if timestamp_header is not None:
+        try:
+            ts = int(timestamp_header.strip())
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid X-Webhook-Timestamp header.",
+            )
+        if abs(int(datetime.now(timezone.utc).timestamp()) - ts) > 300:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Webhook timestamp outside allowed 300s clock-skew window.",
+            )
+
+    if not await _claim_webhook_delivery(raw_body, signature_header):
+        logger.warning("Duplicate webhook replay blocked (ip=%s, user_id=%s)", client_ip, user_id)
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Duplicate webhook delivery rejected.",
+        )
+
+    try:
+        uid = _to_uuid(user_id)
+    except ValueError:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid target user ID format.",
+        )
+    from app.models.user import User
+    user_exists = await db.execute(select(User.id).where(User.id == uid))
+    if user_exists.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Target user not found.",
+        )
+
     synced_at = datetime.now(timezone.utc)
     ingested_count = 0
     dedup_count = 0
     affected_dates: set[date] = set()
+    seen_ext_ids: set[str] = set()
 
     for item in payload.transactions:
-        amt = float(item.get("amount", 0.0))
-        if amt <= 0:
+        raw_amount = item.get("amount", 0.0)
+        try:
+            amt = float(raw_amount) if raw_amount is not None else 0.0
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(amt) or amt <= 0:
             continue
         ext_id = str(item.get("transaction_id") or item.get("id") or "")
         if not ext_id:
-            ext_id = hashlib.sha256(f"{item}".encode()).hexdigest()[:32]
+            canonical = json.dumps(item, sort_keys=True, default=str)
+            ext_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
+
+        if ext_id in seen_ext_ids:
+            dedup_count += 1
+            continue
+        seen_ext_ids.add(ext_id)
 
         dup_stmt = select(FinancialTransaction).where(
             and_(FinancialTransaction.user_id == uid, FinancialTransaction.external_id == ext_id)
@@ -793,7 +1041,11 @@ async def process_financial_webhook(
         status=SyncLogStatus.SUCCESS.value,
         records_ingested=ingested_count,
         records_deduplicated=dedup_count,
-        details_json=f'{{"event_type":"{payload.event_type}","institution":"{payload.institution}","received":{len(payload.transactions)}}}',
+        details_json=json.dumps({
+            "event_type": payload.event_type,
+            "institution": payload.institution,
+            "received": len(payload.transactions),
+        }),
     )
     db.add(log)
     await db.commit()

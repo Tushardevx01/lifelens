@@ -12,7 +12,7 @@ import {
   Modal,
 } from 'react-native';
 import { Redirect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
@@ -23,12 +23,15 @@ import { radius } from '@/src/theme/radius';
 import { CONFIG } from '@/src/config';
 
 const STORAGE_CUSTOM_URL_KEY = '@lifelens_custom_api_url';
+const HAS_SEEN_WELCOME_KEY = '@lifelens_has_seen_welcome';
 
 export default function RootIndex() {
   const insets = useSafeAreaInsets();
   const [checking, setChecking] = useState(true);
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [hasSeenWelcome, setHasSeenWelcome] = useState(true);
   const [retrying, setRetrying] = useState(false);
 
   // Edit Server URL Modal
@@ -74,8 +77,13 @@ export default function RootIndex() {
       }
 
       setBackendOnline(true);
-      const user = await authApi.restoreSession().catch(() => null);
+      const [user, seenWelcome] = await Promise.all([
+        authApi.restoreSession().catch(() => null),
+        AsyncStorage.getItem(HAS_SEEN_WELCOME_KEY).catch(() => null),
+      ]);
       setIsAuthenticated(Boolean(user));
+      setNeedsOnboarding(Boolean(user && user.has_completed_onboarding === false));
+      setHasSeenWelcome(seenWelcome === 'true');
     } catch {
       setBackendOnline(false);
       if (isRetry) {
@@ -159,7 +167,8 @@ export default function RootIndex() {
           <Text style={styles.gateHighlight}>Without backend, no entry.</Text>
 
           <Text style={styles.gateDesc}>
-            LifeLens requires a live connection to your FastAPI backend server to authenticate, fetch personal telemetry, and compute health models. No mock data will be used.
+            LifeLens requires a live connection to your FastAPI backend server to authenticate,
+            fetch personal telemetry, and compute health models. No mock data will be used.
           </Text>
 
           {/* Current Target URL with Edit Button */}
@@ -176,7 +185,12 @@ export default function RootIndex() {
             <Text style={styles.urlText} numberOfLines={1}>
               {CONFIG.API_URL}
             </Text>
-            <Ionicons name="pencil" size={12} color={colors.primaryText} style={{ marginLeft: 4 }} />
+            <Ionicons
+              name="pencil"
+              size={12}
+              color={colors.primaryText}
+              style={{ marginLeft: 4 }}
+            />
           </Pressable>
 
           <Pressable
@@ -227,7 +241,8 @@ export default function RootIndex() {
               </View>
 
               <Text style={styles.modalSubtitle}>
-                Enter the IP address of your computer running FastAPI (e.g. over local Wi-Fi or tunnel):
+                Enter the IP address of your computer running FastAPI (e.g. over local Wi-Fi or
+                tunnel):
               </Text>
 
               <TextInput
@@ -274,10 +289,10 @@ export default function RootIndex() {
   }
 
   if (isAuthenticated) {
-    return <Redirect href="/(tabs)/home" />;
+    return <Redirect href={needsOnboarding ? '/onboarding' : '/(tabs)/home'} />;
   }
 
-  return <Redirect href="/login" />;
+  return <Redirect href={hasSeenWelcome ? '/login' : '/welcome'} />;
 }
 
 const styles = StyleSheet.create({

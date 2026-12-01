@@ -8,6 +8,7 @@ from app.utils.security import get_current_user
 from app.cache.redis_client import invalidate_user_cache
 from app.schemas.ingestion import (
     HealthIngestPayload,
+    HealthBatchIngestPayload,
     UsageIngestPayload,
     SmsIngestPayload,
     StatementIngestPayload,
@@ -53,8 +54,17 @@ async def toggle_connector_status(
     user_id: str = Depends(get_current_user),
 ):
     """Toggle enabled status of an ingestion connector."""
+    from app.models.connector import DataConnectorType
+
+    normalized_type = connector_type.strip().upper()
+    valid_types = {t.value for t in DataConnectorType}
+    if normalized_type not in valid_types:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=f"Invalid connector_type '{connector_type}'. Must be one of: {sorted(valid_types)}.",
+        )
     return await ingestion_service.toggle_connector(
-        db, user_id, connector_type, data.is_enabled
+        db, user_id, normalized_type, data.is_enabled
     )
 
 
@@ -78,7 +88,27 @@ async def ingest_health(
     Normalizes sleep intervals and daily totals, updating DailyEntry automatically.
     """
     result = await ingestion_service.ingest_health_data(db, user_id, payload)
-    invalidate_user_cache(user_id)
+    await invalidate_user_cache(user_id)
+    return result
+
+
+@router.post(
+    "/health/batch",
+    response_model=SyncResultResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Batch-ingest multi-day health records from Health Connect / Google Fit",
+)
+async def ingest_health_batch(
+    payload: HealthBatchIngestPayload,
+    db: AsyncSession = Depends(get_db),
+    user_id: str = Depends(get_current_user),
+):
+    """
+    Batch endpoint for loading historical health metrics (up to 90 days)
+    from Android Health Connect (including Google Fit synced data).
+    """
+    result = await ingestion_service.ingest_health_batch(db, user_id, payload)
+    await invalidate_user_cache(user_id)
     return result
 
 
@@ -102,7 +132,7 @@ async def ingest_usage(
     Identifies circadian late-night phone usage and updates DailyEntry metrics.
     """
     result = await ingestion_service.ingest_device_usage_data(db, user_id, payload)
-    invalidate_user_cache(user_id)
+    await invalidate_user_cache(user_id)
     return result
 
 
@@ -126,7 +156,7 @@ async def ingest_sms(
     Deduplicates via external_id hash and recalculates DailyEntry.daily_spend.
     """
     result = await ingestion_service.ingest_sms_transactions(db, user_id, payload)
-    invalidate_user_cache(user_id)
+    await invalidate_user_cache(user_id)
     return result
 
 
@@ -149,7 +179,7 @@ async def ingest_statement(
     Parses bank statements (HDFC, SBI, ICICI, Chase, generic CSV) into structured transactions.
     """
     result = await ingestion_service.ingest_statement_data(db, user_id, payload)
-    invalidate_user_cache(user_id)
+    await invalidate_user_cache(user_id)
     return result
 
 
@@ -170,22 +200,38 @@ async def ingest_webhook(
     user_id: Optional[str] = Query(None),
     x_lifelens_user_id: Optional[str] = Header(None),
     x_webhook_signature: Optional[str] = Header(None),
+    x_webhook_timestamp: Optional[str] = Header(None),
 ):
     """
     Webhook handler for direct account aggregators with HMAC-SHA256 signature verification.
     Does not require interactive user Bearer token; validates via HMAC signature and target user ID.
     """
-    target_user_id = user_id or x_lifelens_user_id or (str(payload.user_id) if payload.user_id else None)
+    explicit_user_id = user_id or x_lifelens_user_id
+    payload_user_id = str(payload.user_id) if payload.user_id else None
+    if payload_user_id and explicit_user_id and explicit_user_id.strip() != payload_user_id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Target user ID mismatch with signed webhook payload.",
+        )
+
+    target_user_id = payload_user_id or explicit_user_id
     if not target_user_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Target user ID must be provided in webhook payload, header, or query param."
         )
     raw_body = await request.body()
+    client_ip = request.client.host if request.client else "unknown"
     result = await ingestion_service.process_financial_webhook(
-        db, target_user_id, payload, raw_body, x_webhook_signature
+        db,
+        target_user_id,
+        payload,
+        raw_body,
+        x_webhook_signature,
+        client_ip=client_ip,
+        timestamp_header=x_webhook_timestamp,
     )
-    invalidate_user_cache(target_user_id)
+    await invalidate_user_cache(target_user_id)
     return result
 
 

@@ -10,6 +10,13 @@
 
 import { Platform } from 'react-native';
 import * as Speech from 'expo-speech';
+import {
+  evaluateVoiceRecordingCapability,
+  getPreferredWebAudioMimeType,
+  type VoiceRecordingCapability,
+} from '@/src/services/voiceCapability';
+
+export { getPreferredWebAudioMimeType, type VoiceRecordingCapability };
 
 // Lazy-resolve expo-av ONLY on native so Web never loads deprecated expo-av
 // and Expo Go builds without ExponentAV never throw at startup.
@@ -60,6 +67,24 @@ class VoiceService {
   private webAnalyser: AnalyserNode | null = null;
   private webMediaStream: MediaStream | null = null;
   private webPlaybackAudio: HTMLAudioElement | null = null;
+  private webSelectedMime: { mimeType: string; extension: string } = {
+    mimeType: 'audio/webm',
+    extension: 'webm',
+  };
+
+  public getRecordingCapability(
+    overrides?: {
+      platform?: string;
+      isExpoGo?: boolean;
+      hasWebMediaRecorder?: boolean;
+      hasNativeAudio?: boolean;
+    }
+  ): VoiceRecordingCapability {
+    return evaluateVoiceRecordingCapability({
+      ...overrides,
+      hasNativeAudio: overrides?.hasNativeAudio ?? Boolean(getExpoAudio()),
+    });
+  }
 
   public setListeners(listeners: VoiceServiceListeners) {
     this.listeners = listeners;
@@ -115,7 +140,9 @@ class VoiceService {
 
     const hasPermission = await this.requestPermissions();
     if (!hasPermission) {
-      this.listeners.onError?.('Microphone permission was denied. Please enable microphone access in settings.');
+      this.listeners.onError?.(
+        'Microphone permission was denied. Please enable microphone access in settings.'
+      );
       this.setState('ERROR');
       return false;
     }
@@ -140,7 +167,7 @@ class VoiceService {
     const expoAudio = getExpoAudio();
     if (!expoAudio) {
       this.listeners.onError?.(
-        'Voice recording on mobile requires a development build (expo-audio). Please use text input in Expo Go.'
+        'Voice recording on mobile requires an EAS development build (expo-av). Please use Text Chat in Expo Go.'
       );
       this.setState('ERROR');
       return false;
@@ -186,7 +213,9 @@ class VoiceService {
       this.webAudioChunks = [];
 
       // Set up Web Audio Analyser for volume metering
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       if (AudioCtx) {
         this.webAudioContext = new AudioCtx();
         const source = this.webAudioContext.createMediaStreamSource(stream);
@@ -209,7 +238,15 @@ class VoiceService {
         }, 100);
       }
 
-      const recorder = new MediaRecorder(stream);
+      this.webSelectedMime = getPreferredWebAudioMimeType();
+      const recorderOptions =
+        typeof MediaRecorder.isTypeSupported === 'function' &&
+        MediaRecorder.isTypeSupported(this.webSelectedMime.mimeType)
+          ? { mimeType: this.webSelectedMime.mimeType }
+          : undefined;
+      const recorder = recorderOptions
+        ? new MediaRecorder(stream, recorderOptions)
+        : new MediaRecorder(stream);
       recorder.ondataavailable = (e) => {
         if (e.data.size > 0) {
           this.webAudioChunks.push(e.data);
@@ -320,20 +357,23 @@ class VoiceService {
     }
 
     if (this.webAudioChunks.length === 0) {
-      this.listeners.onError?.('No audio was captured. Check microphone permissions and try again.');
+      this.listeners.onError?.(
+        'No audio was captured. Check microphone permissions and try again.'
+      );
       this.setState('IDLE');
       return null;
     }
 
-    const blob = new Blob(this.webAudioChunks, { type: 'audio/webm' });
+    const { mimeType, extension } = this.webSelectedMime;
+    const blob = new Blob(this.webAudioChunks, { type: mimeType });
     const uri = typeof URL !== 'undefined' ? URL.createObjectURL(blob) : 'blob:voice-record';
 
     return {
       uri,
       blob,
       durationMs,
-      filename: `voice_${Date.now()}.webm`,
-      mimeType: 'audio/webm',
+      filename: `voice_${Date.now()}.${extension}`,
+      mimeType,
     };
   }
 
@@ -350,6 +390,27 @@ class VoiceService {
         // ignore cleanup error
       }
       this.recording = null;
+    }
+
+    if (this.webMediaRecorder && this.webMediaRecorder.state !== 'inactive') {
+      try {
+        this.webMediaRecorder.ondataavailable = null;
+        this.webMediaRecorder.onstop = null;
+        this.webMediaRecorder.stop();
+      } catch {
+        // ignore recorder stop error
+      }
+      this.webMediaRecorder = null;
+    }
+
+    if (this.webAudioContext) {
+      try {
+        await this.webAudioContext.close();
+      } catch {
+        // ignore audio context close error
+      }
+      this.webAudioContext = null;
+      this.webAnalyser = null;
     }
 
     if (this.webMediaStream) {
@@ -411,10 +472,14 @@ class VoiceService {
   }
 
   public async stopSpeaking(): Promise<void> {
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    } else {
-      await Speech.stop();
+    try {
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        window.speechSynthesis.cancel();
+      } else {
+        await Speech.stop();
+      }
+    } catch {
+      // ignore TTS stop error
     }
     if (this.currentState === 'SPEAKING') {
       this.setState('IDLE');
@@ -433,7 +498,11 @@ class VoiceService {
     this.setState('SPEAKING');
     const soundUri = `data:${mimeType};base64,${base64Data}`;
 
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && typeof window.Audio === 'function') {
+    if (
+      Platform.OS === 'web' &&
+      typeof window !== 'undefined' &&
+      typeof window.Audio === 'function'
+    ) {
       try {
         const audio = new window.Audio(soundUri);
         this.webPlaybackAudio = audio;
@@ -463,10 +532,7 @@ class VoiceService {
     }
 
     try {
-      const { sound } = await expoAudio.Sound.createAsync(
-        { uri: soundUri },
-        { shouldPlay: true }
-      );
+      const { sound } = await expoAudio.Sound.createAsync({ uri: soundUri }, { shouldPlay: true });
       this.playbackSound = sound;
 
       sound.setOnPlaybackStatusUpdate((status: { isLoaded?: boolean; didJustFinish?: boolean }) => {
@@ -506,4 +572,3 @@ class VoiceService {
 }
 
 export const voiceService = new VoiceService();
-

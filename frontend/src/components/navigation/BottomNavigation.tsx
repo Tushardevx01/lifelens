@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
@@ -33,19 +33,13 @@ export default function BottomNavigation({ activeTab, onTabPress }: BottomNaviga
       {tabs.map((tab) => {
         const isActive = activeTab === tab.id;
         return (
-          <Pressable
-            key={tab.id}
-            style={styles.tab}
-            onPress={() => onTabPress(tab.id)}
-          >
+          <Pressable key={tab.id} style={styles.tab} onPress={() => onTabPress(tab.id)}>
             <Ionicons
               name={tab.icon}
               size={22}
               color={isActive ? colors.primary : colors.textMuted}
             />
-            <Text style={[styles.label, isActive && styles.activeLabel]}>
-              {tab.label}
-            </Text>
+            <Text style={[styles.label, isActive && styles.activeLabel]}>{tab.label}</Text>
           </Pressable>
         );
       })}
