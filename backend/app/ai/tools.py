@@ -330,7 +330,7 @@ async def get_spending_breakdown(
             .where(
                 and_(
                     DailyEntry.user_id == user_id,
-                    DailyEntry.date >= cutoff,
+                    DailyEntry.date >= cutoff_dt.date(),
                 )
             )
             .order_by(DailyEntry.date.desc())

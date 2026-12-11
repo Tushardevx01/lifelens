@@ -13,7 +13,6 @@ from app.schemas.auth import UserRegister, TokenResponse, UserSettingsUpdate
 from app.utils.security import (
     hash_password,
     hash_password_async,
-    verify_password,
     verify_password_async,
     create_access_token,
     create_refresh_token,

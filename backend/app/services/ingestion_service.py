@@ -5,6 +5,7 @@ import logging
 import math
 from datetime import date, datetime, time, timezone
 from sqlalchemy import select, and_, func, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 

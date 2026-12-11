@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from datetime import date, datetime, timezone
+from datetime import date
 import pandas as pd
 import pytest
 from httpx import AsyncClient

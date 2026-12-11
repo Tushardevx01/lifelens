@@ -5,6 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from typing import Optional, Any
 from fastapi import HTTPException, status
 from sqlalchemy import select, and_, func, desc
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.telemetry import (
