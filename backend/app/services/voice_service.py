@@ -8,6 +8,7 @@ and end-to-end voice conversational interactions with telemetry tools.
 
 from __future__ import annotations
 import base64
+import logging
 from typing import Optional, Any
 
 try:
@@ -27,12 +28,12 @@ except ImportError:
         HTTP_400_BAD_REQUEST = 400
         HTTP_413_REQUEST_ENTITY_TOO_LARGE = 413
         HTTP_500_INTERNAL_SERVER_ERROR = 500
+        HTTP_503_SERVICE_UNAVAILABLE = 503
 
 from app.config import get_settings
 from app.ai.voice_utils import (
     clean_text_for_speech,
     validate_audio_file,
-    generate_synthesized_wav,
     SUPPORTED_AUDIO_EXTENSIONS,
 )
 from app.schemas.voice import (
@@ -41,6 +42,8 @@ from app.schemas.voice import (
     VoiceChatResponse,
 )
 from app.services import assistant_service
+
+logger = logging.getLogger("lifelens.ai.voice")
 
 
 async def transcribe_audio(
@@ -69,6 +72,13 @@ async def transcribe_audio(
             language="en",
             duration_seconds=round(max(1.0, len(file_bytes) / 32000.0), 2),
             confidence=0.98,
+        )
+
+    # 0. Fail fast with a clear error when no STT provider is configured
+    if not settings.OPENAI_API_KEY and not settings.GEMINI_API_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Voice transcription requires an API key — configure it in Settings",
         )
 
     # 1. Attempt OpenAI Whisper API if key is configured and httpx available
@@ -102,21 +112,26 @@ async def transcribe_audio(
                         duration_seconds=round(duration, 2),
                         confidence=0.95,
                     )
-        except Exception:
-            # Fall through to Gemini or local fallback
-            pass
+        except Exception as exc:
+            # Fall through to Gemini or error
+            logger.warning("OpenAI Whisper STT failed: %s", type(exc).__name__)
 
     # 2. Attempt Gemini Multimodal Audio if key is configured and httpx available
     if settings.GEMINI_API_KEY and httpx is not None:
         try:
             async with httpx.AsyncClient(timeout=30.0) as client:
                 audio_b64 = base64.b64encode(file_bytes).decode("utf-8")
-                mime = content_type or SUPPORTED_AUDIO_EXTENSIONS.get(
-                    filename[filename.rfind("."):].lower(), "audio/m4a"
+                ext = filename[filename.rfind("."):].lower() if "." in filename else ""
+                inferred_mime = SUPPORTED_AUDIO_EXTENSIONS.get(ext, "audio/m4a")
+                mime = (
+                    content_type
+                    if content_type and content_type.strip().lower() not in ("", "application/octet-stream", "binary/octet-stream")
+                    else inferred_mime
                 )
+                from app.services.gemini_service import gemini_service
                 gemini_url = (
                     f"https://generativelanguage.googleapis.com/v1beta/models/"
-                    f"{settings.LLM_MODEL}:generateContent?key={settings.GEMINI_API_KEY}"
+                    f"{gemini_service.model_name}:generateContent"
                 )
                 payload = {
                     "contents": [
@@ -141,7 +156,11 @@ async def transcribe_audio(
                         "temperature": 0.0,
                     },
                 }
-                resp = await client.post(gemini_url, json=payload)
+                resp = await client.post(
+                    gemini_url,
+                    headers={"x-goog-api-key": settings.GEMINI_API_KEY},
+                    json=payload,
+                )
                 if resp.status_code == 200:
                     data = resp.json()
                     candidates = data.get("candidates", [])
@@ -156,23 +175,15 @@ async def transcribe_audio(
                                     duration_seconds=round(max(1.0, len(file_bytes) / 32000.0), 2),
                                     confidence=0.92,
                                 )
-        except Exception:
-            pass
+                else:
+                    logger.warning("Gemini STT returned HTTP %s", resp.status_code)
+        except Exception as exc:
+            logger.warning("Gemini STT failed: %s", type(exc).__name__)
 
-    # 3. Local Deterministic Fallback
-    # Derive duration estimate from bytes (assuming ~32 KB/sec average voice rate)
-    duration_est = round(max(1.0, len(file_bytes) / 32000.0), 2)
-
-    # Inspect if text was encoded or provide an intelligent life analytics inquiry
-    fallback_text = (
-        "Why am I tired today? Can you analyze my recent sleep duration, bedtime variance, and late-night screen time?"
-    )
-
-    return VoiceTranscribeResponse(
-        text=fallback_text,
-        language="en",
-        duration_seconds=duration_est,
-        confidence=0.85,
+    # 3. No silent hardcoded fallback: all configured STT providers failed or were unreachable
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Voice transcription failed: speech-to-text provider is unavailable.",
     )
 
 
@@ -196,6 +207,14 @@ async def synthesize_speech(
 
     settings = get_settings()
 
+    allowed_voices = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"}
+    selected_voice = (voice or "alloy").strip().lower()
+    if selected_voice not in allowed_voices:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid voice '{voice}'. Must be one of: {sorted(allowed_voices)}.",
+        )
+
     # 1. Attempt OpenAI TTS API if key is configured and httpx available
     if settings.OPENAI_API_KEY and httpx is not None:
         try:
@@ -207,7 +226,7 @@ async def synthesize_speech(
                 payload = {
                     "model": "tts-1",
                     "input": cleaned[:4096],
-                    "voice": voice or "alloy",
+                    "voice": selected_voice,
                     "response_format": "mp3",
                     "speed": eff_speed,
                 }
@@ -225,22 +244,22 @@ async def synthesize_speech(
                         mime_type="audio/mpeg",
                         duration_estimate_seconds=duration_est,
                         cleaned_text=cleaned,
+                        tts_available=True,
+                        unavailable_reason=None,
                     )
-        except Exception:
-            pass
+                logger.warning("OpenAI TTS returned HTTP %s", resp.status_code)
+        except Exception as exc:
+            logger.warning("OpenAI TTS failed: %s", type(exc).__name__)
 
-    # 2. Local Fallback: Generate valid PCM WAV tone/chime with matching duration
-    # Cap simulated audio tone duration at 3.0s to keep payload compact
-    sim_duration = min(duration_est, 3.0)
-    wav_bytes = generate_synthesized_wav(duration_seconds=sim_duration)
-    b64 = base64.b64encode(wav_bytes).decode("utf-8")
-
+    # 2. No silent WAV fallback: report TTS unavailability explicitly
     return VoiceSynthesizeResponse(
-        audio_base64=b64,
-        format="wav",
-        mime_type="audio/wav",
+        audio_base64=None,
+        format="none",
+        mime_type="",
         duration_estimate_seconds=duration_est,
         cleaned_text=cleaned,
+        tts_available=False,
+        unavailable_reason="Voice synthesis unavailable",
     )
 
 
@@ -271,7 +290,10 @@ async def process_voice_chat(
     )
     user_query = transcription.text.strip()
     if not user_query:
-        user_query = "What is my current LifeScore overview?"
+        raise HTTPException(
+            status_code=422,
+            detail="Could not transcribe any speech from the audio recording.",
+        )
 
     # 2. Process query through conversational telemetry engine
     chat_result = await assistant_service.process_user_message(
@@ -299,6 +321,8 @@ async def process_voice_chat(
         spoken_text=tts_result.cleaned_text,
         audio_base64=tts_result.audio_base64,
         format=tts_result.format,
+        tts_available=tts_result.tts_available,
+        tts_error=tts_result.unavailable_reason,
         tool_calls=chat_result.get("tool_calls"),
         cards=chat_result.get("cards"),
         disclaimer=chat_result.get("disclaimer"),

@@ -11,7 +11,7 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
@@ -21,6 +21,7 @@ import { DashboardData } from '@/src/features/dashboard/dashboard.types';
 import { getDashboardData, authApi, briefingsApi, entriesApi } from '@/src/services/api';
 
 import DashboardHeader from '@/src/components/dashboard/DashboardHeader';
+import DashboardEmpty from '@/src/components/dashboard/DashboardEmpty';
 import WeeklyDateSelector from '@/src/components/dashboard/WeeklyDateSelector';
 import LifeScoreCard from '@/src/components/dashboard/LifeScoreCard';
 import LifeStatsGrid from '@/src/components/dashboard/LifeStatsGrid';
@@ -65,7 +66,11 @@ export default function DashboardScreen() {
     try {
       const [y, m, d] = selectedDate.split('-').map(Number);
       const dateObj = new Date(y, m - 1, d);
-      return dateObj.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
+      return dateObj.toLocaleDateString('en-US', {
+        weekday: 'short',
+        month: 'short',
+        day: 'numeric',
+      });
     } catch {
       return selectedDate;
     }
@@ -79,12 +84,18 @@ export default function DashboardScreen() {
     }));
   }, [data?.trendData]);
 
+  const loggedDates = React.useMemo(
+    () => (data?.trendData ?? []).map((t) => t.date).filter(Boolean),
+    [data?.trendData]
+  );
+
   // Modals state
   const [showMorningBriefingModal, setShowMorningBriefingModal] = useState(false);
   const [weeklyStory, setWeeklyStory] = useState<WeeklyReviewStory | null>(null);
   const [showWeeklyStoryModal, setShowWeeklyStoryModal] = useState(false);
   const [showAlertsModal, setShowAlertsModal] = useState(false);
   const [unreadAlertCount, setUnreadAlertCount] = useState(0);
+  const [loadingDemo, setLoadingDemo] = useState(false);
 
   // Telemetry modals
   const [showWorkoutModal, setShowWorkoutModal] = useState(false);
@@ -123,14 +134,19 @@ export default function DashboardScreen() {
     }
   };
 
+  const hasLoadedRef = React.useRef(false);
+
   const loadData = useCallback(async () => {
     try {
-      setLoading(true);
+      if (!hasLoadedRef.current) {
+        setLoading(true);
+      }
       setBackendOffline(false);
       const [fetchedData, user] = await Promise.all([
         getDashboardData(),
         authApi.me().catch(() => null),
       ]);
+      hasLoadedRef.current = true;
       setData(fetchedData);
       if (user) setCurrentUser(user);
     } catch (err: unknown) {
@@ -170,15 +186,36 @@ export default function DashboardScreen() {
   if (backendOffline || !data) {
     return (
       <View style={[styles.container, styles.centerContent, { padding: spacing.xl }]}>
-        <Ionicons name="cloud-offline" size={54} color="#DC2626" style={{ marginBottom: spacing.md }} />
+        <Ionicons
+          name="cloud-offline"
+          size={54}
+          color="#DC2626"
+          style={{ marginBottom: spacing.md }}
+        />
         <Text style={[styles.sectionTitle, { color: '#DC2626', marginBottom: 4 }]}>
           BACKEND SERVER OFFLINE
         </Text>
-        <Text style={[styles.errorText, { textAlign: 'center', marginBottom: spacing.sm, fontWeight: '800', color: colors.primaryText }]}>
+        <Text
+          style={[
+            styles.errorText,
+            {
+              textAlign: 'center',
+              marginBottom: spacing.sm,
+              fontWeight: '800',
+              color: colors.primaryText,
+            },
+          ]}
+        >
           Without backend, no entry.
         </Text>
-        <Text style={[styles.quickNavSubtitle, { textAlign: 'center', marginBottom: spacing.xl, maxWidth: 320, lineHeight: 18 }]}>
-          LifeLens strictly streams real data from your FastAPI backend server ({CONFIG.API_URL}). Start the backend server and tap retry.
+        <Text
+          style={[
+            styles.quickNavSubtitle,
+            { textAlign: 'center', marginBottom: spacing.xl, maxWidth: 320, lineHeight: 18 },
+          ]}
+        >
+          LifeLens strictly streams real data from your FastAPI backend server ({CONFIG.API_URL}).
+          Start the backend server and tap retry.
         </Text>
         <Pressable
           style={({ pressed }) => [
@@ -194,7 +231,9 @@ export default function DashboardScreen() {
           accessibilityRole="button"
           accessibilityLabel="Retry backend connection"
         >
-          <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>Retry Connection</Text>
+          <Text style={{ color: '#FFFFFF', fontWeight: '700', fontSize: 14 }}>
+            Retry Connection
+          </Text>
         </Pressable>
       </View>
     );
@@ -203,7 +242,17 @@ export default function DashboardScreen() {
   const activeEntry =
     selectedDateEntry !== null
       ? selectedDateEntry
-      : (selectedDate === todayStr ? data.latestEntry : null);
+      : selectedDate === todayStr
+        ? data.latestEntry
+        : null;
+
+  const daysTracked =
+    data.daysTracked !== undefined
+      ? data.daysTracked
+      : data.trendData?.length || (data.latestEntry ? 1 : 0);
+  const isFirstUseEmpty = daysTracked === 0;
+  const hasTodayEntry = Boolean(data.latestEntry && data.latestEntry.date === todayStr);
+  const userCurrency = currentUser?.currency || 'INR';
 
   return (
     <View style={[styles.container, { paddingTop: insets.top }]}>
@@ -222,63 +271,125 @@ export default function DashboardScreen() {
           onBellPress={() => setShowAlertsModal(true)}
         />
 
+        {/* Persistent "Log today's entry" banner until first/today's entry is submitted */}
+        {(isFirstUseEmpty || !hasTodayEntry) && (
+          <Pressable
+            style={({ pressed }) => [styles.logBanner, pressed && styles.cardPressed]}
+            onPress={() =>
+              router.push({
+                pathname: '/(tabs)/new-entry',
+                params: { date: todayStr },
+              })
+            }
+            accessibilityRole="button"
+            accessibilityLabel="Log today's entry"
+          >
+            <View style={styles.logBannerLeft}>
+              <View style={styles.logBannerIcon}>
+                <Ionicons name="sunny" size={18} color={colors.darkButton} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.logBannerTitle}>
+                  {isFirstUseEmpty ? "Start by logging today's entry" : "Log today's entry"}
+                </Text>
+                <Text style={styles.logBannerSub}>
+                  {isFirstUseEmpty
+                    ? 'Record your first check-in to unlock your Life Score & AI briefing.'
+                    : 'Keep your streak alive — add today’s sleep, focus & spend.'}
+                </Text>
+              </View>
+            </View>
+            <View style={styles.logBannerCta}>
+              <Text style={styles.logBannerCtaText}>Log</Text>
+              <Ionicons name="arrow-forward" size={14} color="#FFFFFF" />
+            </View>
+          </Pressable>
+        )}
+
         {/* Weekly Date Selector Strip */}
         <WeeklyDateSelector
           selectedDate={selectedDate}
           onSelectDate={handleSelectDate}
+          daysTracked={daysTracked}
+          loggedDates={loggedDates}
         />
 
-        {/* Daily Morning Briefing Card (if present) */}
-        {data.morningBriefing && (
-          <DailyBriefingCard
-            briefing={data.morningBriefing}
-            userName={currentUser?.full_name || 'LifeLens Member'}
-            onOpenMorningModal={() => setShowMorningBriefingModal(true)}
-            onOpenWeeklyModal={handleOpenWeeklyStory}
+        {isFirstUseEmpty ? (
+          <DashboardEmpty
+            primaryActionLabel="Start by Logging Your First Day"
+            onAddEntry={() =>
+              router.push({
+                pathname: '/(tabs)/new-entry',
+                params: { date: todayStr },
+              })
+            }
+            loadingDemo={loadingDemo}
+            onLoadDemoData={async () => {
+              setLoadingDemo(true);
+              try {
+                await authApi.loadDemoData(false);
+                await loadData();
+              } catch (err) {
+                const msg = err instanceof Error ? err.message : 'Failed to load demo data.';
+                Alert.alert('Demo Data Error', msg);
+              } finally {
+                setLoadingDemo(false);
+              }
+            }}
           />
-        )}
+        ) : (
+          <>
+            {/* Daily Morning Briefing Card (if present) */}
+            {data.morningBriefing && (
+              <DailyBriefingCard
+                briefing={data.morningBriefing}
+                userName={currentUser?.full_name || 'LifeLens Member'}
+                onOpenMorningModal={() => setShowMorningBriefingModal(true)}
+                onOpenWeeklyModal={handleOpenWeeklyStory}
+              />
+            )}
 
-        {/* Life Score & Domain Progress Card */}
-        {data.lifeScore && (
-          <LifeScoreCard
-            score={data.lifeScore.overall}
-            change={data.lifeScore.change}
-            categories={data.scoreBreakdown?.map((sb) => ({
-              name: sb.category,
-              score: sb.score,
-              color: sb.color,
-            }))}
-          />
-        )}
+            {/* Life Score & Domain Progress Card */}
+            {data.lifeScore && (
+              <LifeScoreCard
+                score={data.lifeScore.overall}
+                change={data.lifeScore.change}
+                categories={data.scoreBreakdown?.map((sb) => ({
+                  name: sb.category,
+                  score: sb.score,
+                  color: sb.color,
+                }))}
+              />
+            )}
 
-        {/* Consolidated Daily Life Stats Grid (Steps, Sleep, Focus, Expenses, Screen Time, Wellbeing) */}
-        <LifeStatsGrid
-          entry={activeEntry}
-          stepGoal={10000}
-          dateLabel={selectedDateLabel}
-          isToday={selectedDate === todayStr}
-          onOpenWorkout={() => setShowWorkoutModal(true)}
-          onOpenSleep={() => setShowSleepModal(true)}
-          onOpenFocus={() => setShowFocusModal(true)}
-          onOpenTransaction={() => setShowTransactionModal(true)}
-          onOpenScreenTime={() => setShowScreenTimeModal(true)}
-          onOpenNewEntry={() =>
-            router.push({
-              pathname: '/(tabs)/new-entry',
-              params: { date: selectedDate },
-            })
-          }
-        />
+            {/* Consolidated Daily Life Stats Grid (Steps, Sleep, Focus, Expenses, Screen Time, Wellbeing) */}
+            <LifeStatsGrid
+              entry={activeEntry}
+              stepGoal={currentUser?.step_goal || 8000}
+              dateLabel={selectedDateLabel}
+              isToday={selectedDate === todayStr}
+              currency={userCurrency}
+              onOpenWorkout={() => setShowWorkoutModal(true)}
+              onOpenSleep={() => setShowSleepModal(true)}
+              onOpenFocus={() => setShowFocusModal(true)}
+              onOpenTransaction={() => setShowTransactionModal(true)}
+              onOpenScreenTime={() => setShowScreenTimeModal(true)}
+              onOpenNewEntry={() =>
+                router.push({
+                  pathname: '/(tabs)/new-entry',
+                  params: { date: selectedDate },
+                })
+              }
+            />
 
-        {/* Daily Habits & Recurring Rituals */}
-        <HabitsMatrix onStreakUpdate={loadData} />
+            {/* Daily Habits & Recurring Rituals */}
+            <HabitsMatrix onStreakUpdate={loadData} />
 
-        {/* 7-Day / 30-Day Score Trend Card */}
-        {trendPoints.length > 0 && (
-          <TrendCard
-            data={trendPoints}
-            latestScore={data.lifeScore?.overall}
-          />
+            {/* 7-Day / 30-Day Score Trend Card */}
+            {trendPoints.length > 0 && (
+              <TrendCard data={trendPoints} latestScore={data.lifeScore?.overall} />
+            )}
+          </>
         )}
 
         {/* Quick Navigation Hub */}
@@ -393,6 +504,7 @@ export default function DashboardScreen() {
 
       <TransactionModal
         visible={showTransactionModal}
+        currency={userCurrency}
         onClose={() => setShowTransactionModal(false)}
         onSuccess={() => {
           setShowTransactionModal(false);
@@ -484,5 +596,147 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
     marginTop: 2,
     textAlign: 'center',
+  },
+  logBanner: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.xs,
+    marginBottom: spacing.sm,
+    backgroundColor: '#FFF4EC',
+    borderRadius: radius.xl,
+    borderWidth: 1,
+    borderColor: '#F6D5BE',
+    padding: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  logBannerLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  logBannerIcon: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: '#FFE4D4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  logBannerTitle: {
+    fontSize: 13,
+    fontWeight: '800',
+    color: colors.primaryText,
+  },
+  logBannerSub: {
+    fontSize: 11,
+    color: colors.textSecondary,
+    marginTop: 1,
+  },
+  logBannerCta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    backgroundColor: colors.darkButton,
+    paddingHorizontal: spacing.md,
+    paddingVertical: 8,
+    borderRadius: radius.full,
+  },
+  logBannerCtaText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  emptyHeroCard: {
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.md,
+    backgroundColor: colors.surface,
+    borderRadius: radius.xxl,
+    borderWidth: 1,
+    borderColor: colors.border,
+    padding: spacing.xl,
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  emptyIllustration: {
+    marginBottom: spacing.xs,
+  },
+  emptyOuterRing: {
+    width: 104,
+    height: 104,
+    borderRadius: 52,
+    backgroundColor: '#FFF4EC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyInnerCircle: {
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: '#FFE4D4',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  emptyKicker: {
+    fontSize: 11,
+    fontWeight: '800',
+    letterSpacing: 1.2,
+    color: colors.darkButton,
+  },
+  emptyTitle: {
+    fontSize: 22,
+    fontWeight: '800',
+    color: colors.primaryText,
+    textAlign: 'center',
+  },
+  emptyDesc: {
+    fontSize: 13,
+    color: colors.textSecondary,
+    textAlign: 'center',
+    lineHeight: 19,
+  },
+  unlockList: {
+    width: '100%',
+    backgroundColor: colors.background,
+    borderRadius: radius.xl,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  unlockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  unlockText: {
+    fontSize: 12,
+    fontWeight: '600',
+    color: colors.primaryText,
+    flex: 1,
+  },
+  emptyPrimaryBtn: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    backgroundColor: colors.darkButton,
+    paddingVertical: 15,
+    borderRadius: radius.full,
+    marginTop: spacing.xs,
+  },
+  emptyPrimaryBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+  emptySecondaryBtn: {
+    paddingVertical: 6,
+  },
+  emptySecondaryBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+    color: colors.darkButton,
   },
 });

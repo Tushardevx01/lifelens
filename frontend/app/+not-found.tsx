@@ -1,7 +1,7 @@
 import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { Link, Stack } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -22,14 +22,14 @@ export default function NotFoundScreen() {
         </Text>
 
         <Link href="/(tabs)/home" asChild>
-          <View
+          <Pressable
             style={styles.actionBtn}
             accessibilityRole="button"
             accessibilityLabel="Return to LifeLens Dashboard"
           >
             <Ionicons name="home-outline" size={18} color={colors.background} />
             <Text style={styles.actionBtnText}>Return to Dashboard</Text>
-          </View>
+          </Pressable>
         </Link>
       </View>
     </>

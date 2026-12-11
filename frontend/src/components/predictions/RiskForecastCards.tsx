@@ -1,12 +1,13 @@
 import React from 'react';
 import { View, Text, StyleSheet } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
+import { formatCurrency } from '@/src/utils/currency';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
 import type { CompositeRiskForecastResponse } from '@/src/types/api.types';
 import { ScoreBadge } from '@/src/components/ui/ScoreBadge';
-import { getScoreClassification } from '@/src/utils/scoreClassification';
+import { getRiskClassification } from '@/src/utils/scoreClassification';
 
 interface RiskForecastCardsProps {
   forecast?: CompositeRiskForecastResponse | null;
@@ -18,7 +19,7 @@ export function RiskForecastCards({ forecast }: RiskForecastCardsProps) {
   const { workout_skip, budget_overrun, circadian_drift, overall_risk_score } = forecast;
 
   const roundedRisk = Math.round(overall_risk_score);
-  const riskClass = getScoreClassification(roundedRisk);
+  const riskClass = getRiskClassification(roundedRisk);
 
   const workoutProbPct = Math.round(workout_skip.probability * 100);
   const workoutColor =
@@ -53,20 +54,19 @@ export function RiskForecastCards({ forecast }: RiskForecastCardsProps) {
       <View style={styles.sectionHeader}>
         <View style={styles.titleGroup}>
           <Text style={styles.sectionTitle}>Behavioral Risk Forecasting</Text>
-          <Text style={styles.sectionSubtitle}>
-            Specialized multi-head predictive models
-          </Text>
+          <Text style={styles.sectionSubtitle}>Specialized multi-head predictive models</Text>
         </View>
         <View style={styles.compositeBadge}>
-          <Text
-            style={[
-              styles.compositeScore,
-              riskClass.isValid && { color: riskClass.color },
-            ]}
-          >
+          <Text style={[styles.compositeScore, riskClass.isValid && { color: riskClass.color }]}>
             {roundedRisk}
           </Text>
-          <ScoreBadge score={roundedRisk} size="xs" showScore={false} style={{ marginVertical: 2 }} />
+          <ScoreBadge
+            score={roundedRisk}
+            classification={riskClass}
+            size="xs"
+            showScore={false}
+            style={{ marginVertical: 2 }}
+          />
           <Text style={styles.compositeLabel}>Risk Index</Text>
         </View>
       </View>
@@ -120,13 +120,13 @@ export function RiskForecastCards({ forecast }: RiskForecastCardsProps) {
           <View style={styles.metricItem}>
             <Text style={styles.metricLabel}>Daily Burn Rate</Text>
             <Text style={styles.metricValue}>
-              ₹{Math.round(budget_overrun.current_daily_velocity).toLocaleString()}
+              {formatCurrency(budget_overrun.current_daily_velocity, budget_overrun.currency)}
             </Text>
           </View>
           <View style={styles.metricItem}>
             <Text style={styles.metricLabel}>Daily Safe Cap</Text>
             <Text style={[styles.metricValue, { color: colors.primary }]}>
-              ₹{Math.round(budget_overrun.recommended_daily_cap).toLocaleString()}
+              {formatCurrency(budget_overrun.recommended_daily_cap, budget_overrun.currency)}
             </Text>
           </View>
           <View style={styles.metricItem}>
@@ -135,8 +135,13 @@ export function RiskForecastCards({ forecast }: RiskForecastCardsProps) {
           </View>
           <View style={styles.metricItem}>
             <Text style={styles.metricLabel}>Projected Overrun</Text>
-            <Text style={[styles.metricValue, { color: budget_overrun.projected_overrun > 0 ? colors.orange : colors.primary }]}>
-              ₹{Math.round(budget_overrun.projected_overrun).toLocaleString()}
+            <Text
+              style={[
+                styles.metricValue,
+                { color: budget_overrun.projected_overrun > 0 ? colors.orange : colors.primary },
+              ]}
+            >
+              {formatCurrency(budget_overrun.projected_overrun, budget_overrun.currency)}
             </Text>
           </View>
         </View>
@@ -333,4 +338,3 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 });
-

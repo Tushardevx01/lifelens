@@ -1,6 +1,6 @@
 import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -17,8 +17,7 @@ export default function DashboardError({ onRetry }: DashboardErrorProps) {
       </View>
       <Text style={styles.title}>Unable to load your dashboard</Text>
       <Text style={styles.description}>
-        Something went wrong while fetching your data. Please check your connection and
-        try again.
+        Something went wrong while fetching your data. Please check your connection and try again.
       </Text>
       <Pressable style={styles.button} onPress={onRetry}>
         <Ionicons name="refresh" size={18} color={colors.textPrimary} />

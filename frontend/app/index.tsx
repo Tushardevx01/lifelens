@@ -12,23 +12,26 @@ import {
   Modal,
 } from 'react-native';
 import { Redirect } from 'expo-router';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-import { authApi, checkBackendHealth, setBaseUrl } from '@/src/services/api';
+import { authApi, checkBackendHealth, getBaseUrl, setBaseUrl } from '@/src/services/api';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
-import { CONFIG } from '@/src/config';
+import { CONFIG, getApiUrlCandidates, isUnroutableBindUrl } from '@/src/config';
 
 const STORAGE_CUSTOM_URL_KEY = '@lifelens_custom_api_url';
+const HAS_SEEN_WELCOME_KEY = '@lifelens_has_seen_welcome';
 
 export default function RootIndex() {
   const insets = useSafeAreaInsets();
   const [checking, setChecking] = useState(true);
   const [backendOnline, setBackendOnline] = useState<boolean | null>(null);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [needsOnboarding, setNeedsOnboarding] = useState(false);
+  const [hasSeenWelcome, setHasSeenWelcome] = useState(true);
   const [retrying, setRetrying] = useState(false);
 
   // Edit Server URL Modal
@@ -39,21 +42,37 @@ export default function RootIndex() {
   const verifyAndProceed = useCallback(async (isRetry = false) => {
     if (isRetry) setRetrying(true);
     try {
-      // 1. Check for stored custom URL override
-      const savedCustomUrl = await AsyncStorage.getItem(STORAGE_CUSTOM_URL_KEY);
-      if (savedCustomUrl && savedCustomUrl.trim()) {
-        setBaseUrl(savedCustomUrl.trim());
+      // 1. Build local-first candidate list (local emulator/LAN first, then saved custom URL if valid, then remote fallback)
+      const savedCustomUrl = (await AsyncStorage.getItem(STORAGE_CUSTOM_URL_KEY))?.trim() ?? '';
+      if (savedCustomUrl && isUnroutableBindUrl(savedCustomUrl)) {
+        await AsyncStorage.removeItem(STORAGE_CUSTOM_URL_KEY);
       }
 
-      // 2. Test backend health
-      let health = await checkBackendHealth();
-      if (!health.ok && savedCustomUrl) {
-        // If stored custom URL is stale/unreachable, fallback to dynamic CONFIG.API_URL
-        setBaseUrl(CONFIG.API_URL);
-        health = await checkBackendHealth();
-        if (health.ok) {
+      const candidates = getApiUrlCandidates();
+      if (savedCustomUrl && !isUnroutableBindUrl(savedCustomUrl) && !candidates.includes(savedCustomUrl)) {
+        candidates.push(savedCustomUrl);
+      }
+
+      // 2. Probe candidates in priority order so local backend wins whenever running
+      let health: Awaited<ReturnType<typeof checkBackendHealth>> = { ok: false };
+      let resolvedUrl: string | null = null;
+      for (const candidate of candidates) {
+        const probeTimeout = candidate.startsWith('http://') ? 1500 : 3000;
+        const result = await checkBackendHealth(candidate, probeTimeout);
+        if (result.ok) {
+          health = result;
+          resolvedUrl = candidate;
+          break;
+        }
+      }
+
+      if (resolvedUrl) {
+        setBaseUrl(resolvedUrl);
+        if (savedCustomUrl && resolvedUrl !== savedCustomUrl) {
           await AsyncStorage.removeItem(STORAGE_CUSTOM_URL_KEY);
         }
+      } else {
+        setBaseUrl(null);
       }
 
       if (!health.ok) {
@@ -74,8 +93,13 @@ export default function RootIndex() {
       }
 
       setBackendOnline(true);
-      const user = await authApi.restoreSession().catch(() => null);
+      const [user, seenWelcome] = await Promise.all([
+        authApi.restoreSession().catch(() => null),
+        AsyncStorage.getItem(HAS_SEEN_WELCOME_KEY).catch(() => null),
+      ]);
       setIsAuthenticated(Boolean(user));
+      setNeedsOnboarding(Boolean(user && user.has_completed_onboarding === false));
+      setHasSeenWelcome(seenWelcome === 'true');
     } catch {
       setBackendOnline(false);
       if (isRetry) {
@@ -121,8 +145,8 @@ export default function RootIndex() {
   const handleResetUrl = async () => {
     try {
       await AsyncStorage.removeItem(STORAGE_CUSTOM_URL_KEY);
+      setBaseUrl(null);
       setUrlInput(CONFIG.API_URL);
-      setBaseUrl(CONFIG.API_URL);
       setUrlModalVisible(false);
       setChecking(true);
       await verifyAndProceed(false);
@@ -159,14 +183,15 @@ export default function RootIndex() {
           <Text style={styles.gateHighlight}>Without backend, no entry.</Text>
 
           <Text style={styles.gateDesc}>
-            LifeLens requires a live connection to your FastAPI backend server to authenticate, fetch personal telemetry, and compute health models. No mock data will be used.
+            LifeLens requires a live connection to your FastAPI backend server to authenticate,
+            fetch personal telemetry, and compute health models. No mock data will be used.
           </Text>
 
           {/* Current Target URL with Edit Button */}
           <Pressable
             style={styles.urlBox}
             onPress={() => {
-              setUrlInput(CONFIG.API_URL);
+              setUrlInput(getBaseUrl());
               setUrlModalVisible(true);
             }}
             accessibilityRole="button"
@@ -174,9 +199,14 @@ export default function RootIndex() {
           >
             <Ionicons name="link-outline" size={14} color={colors.textMuted} />
             <Text style={styles.urlText} numberOfLines={1}>
-              {CONFIG.API_URL}
+              {getBaseUrl()}
             </Text>
-            <Ionicons name="pencil" size={12} color={colors.primaryText} style={{ marginLeft: 4 }} />
+            <Ionicons
+              name="pencil"
+              size={12}
+              color={colors.primaryText}
+              style={{ marginLeft: 4 }}
+            />
           </Pressable>
 
           <Pressable
@@ -227,7 +257,8 @@ export default function RootIndex() {
               </View>
 
               <Text style={styles.modalSubtitle}>
-                Enter the IP address of your computer running FastAPI (e.g. over local Wi-Fi or tunnel):
+                Enter the IP address of your computer running FastAPI (e.g. over local Wi-Fi or
+                tunnel):
               </Text>
 
               <TextInput
@@ -274,10 +305,10 @@ export default function RootIndex() {
   }
 
   if (isAuthenticated) {
-    return <Redirect href="/(tabs)/home" />;
+    return <Redirect href={needsOnboarding ? '/onboarding' : '/(tabs)/home'} />;
   }
 
-  return <Redirect href="/login" />;
+  return <Redirect href={hasSeenWelcome ? '/login' : '/welcome'} />;
 }
 
 const styles = StyleSheet.create({

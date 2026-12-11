@@ -11,7 +11,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -76,7 +76,7 @@ export function WorkoutModal({
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
-  // Sync initial state when modal opens
+  // Sync initial state when modal opens, and stop stopwatch / reset transient state on close
   useEffect(() => {
     if (visible) {
       if (initialSteps > 0) {
@@ -87,6 +87,11 @@ export function WorkoutModal({
         .getConsistency()
         .then((data) => setConsistency(data))
         .catch(() => {});
+    } else {
+      setIsLiveActive(false);
+      setElapsedSeconds(0);
+      setWorkoutStepsOverride(null);
+      setNotes('');
     }
   }, [visible, initialSteps, initialMode]);
 
@@ -234,12 +239,7 @@ export function WorkoutModal({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}
@@ -267,10 +267,7 @@ export function WorkoutModal({
           {/* Tab Switcher: Daily Steps vs Log Workout */}
           <View style={styles.tabSwitcher}>
             <Pressable
-              style={[
-                styles.tabBtn,
-                activeTab === 'steps' && styles.tabBtnActive,
-              ]}
+              style={[styles.tabBtn, activeTab === 'steps' && styles.tabBtnActive]}
               onPress={() => setActiveTab('steps')}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === 'steps' }}
@@ -280,21 +277,13 @@ export function WorkoutModal({
                 size={16}
                 color={activeTab === 'steps' ? '#FFFFFF' : colors.secondaryText}
               />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'steps' && styles.tabBtnTextActive,
-                ]}
-              >
+              <Text style={[styles.tabBtnText, activeTab === 'steps' && styles.tabBtnTextActive]}>
                 Daily Steps
               </Text>
             </Pressable>
 
             <Pressable
-              style={[
-                styles.tabBtn,
-                activeTab === 'workout' && styles.tabBtnActive,
-              ]}
+              style={[styles.tabBtn, activeTab === 'workout' && styles.tabBtnActive]}
               onPress={() => setActiveTab('workout')}
               accessibilityRole="tab"
               accessibilityState={{ selected: activeTab === 'workout' }}
@@ -304,12 +293,7 @@ export function WorkoutModal({
                 size={16}
                 color={activeTab === 'workout' ? '#FFFFFF' : colors.secondaryText}
               />
-              <Text
-                style={[
-                  styles.tabBtnText,
-                  activeTab === 'workout' && styles.tabBtnTextActive,
-                ]}
-              >
+              <Text style={[styles.tabBtnText, activeTab === 'workout' && styles.tabBtnTextActive]}>
                 Log Workout
               </Text>
             </Pressable>
@@ -329,7 +313,9 @@ export function WorkoutModal({
                     </View>
                     <View style={styles.stepHeroTitles}>
                       <Text style={styles.stepCardTitle}>Today's Steps</Text>
-                      <Text style={styles.stepCardSub}>Target: {STEP_GOAL.toLocaleString()} steps/day</Text>
+                      <Text style={styles.stepCardSub}>
+                        Target: {STEP_GOAL.toLocaleString()} steps/day
+                      </Text>
                     </View>
                     <ScoreBadge score={stepProgressPct} size="sm" />
                   </View>
@@ -341,12 +327,7 @@ export function WorkoutModal({
 
                   {/* Progress Bar */}
                   <View style={styles.stepProgressTrack}>
-                    <View
-                      style={[
-                        styles.stepProgressFill,
-                        { width: `${stepProgressPct}%` },
-                      ]}
-                    />
+                    <View style={[styles.stepProgressFill, { width: `${stepProgressPct}%` }]} />
                   </View>
 
                   <View style={styles.stepProgressSubRow}>
@@ -369,9 +350,7 @@ export function WorkoutModal({
 
                   <View style={styles.statBox}>
                     <Text style={styles.statBoxLabel}>Life Score Impact</Text>
-                    <Text style={styles.statBoxVal}>
-                      +{Math.round(activityIndex * 15)} pts
-                    </Text>
+                    <Text style={styles.statBoxVal}>+{Math.round(activityIndex * 15)} pts</Text>
                     <Text style={styles.statBoxSub}>15% physical domain weight</Text>
                   </View>
                 </View>
@@ -443,7 +422,9 @@ export function WorkoutModal({
                     />
                     <View style={styles.milestoneTextCol}>
                       <Text style={styles.milestoneTitle}>3,000 Steps · Sedentary Break</Text>
-                      <Text style={styles.milestoneSub}>Reduces cardiovascular fatigue & lifts energy</Text>
+                      <Text style={styles.milestoneSub}>
+                        Reduces cardiovascular fatigue & lifts energy
+                      </Text>
                     </View>
                   </View>
 
@@ -457,7 +438,9 @@ export function WorkoutModal({
                     />
                     <View style={styles.milestoneTextCol}>
                       <Text style={styles.milestoneTitle}>5,000 Steps · Active Base</Text>
-                      <Text style={styles.milestoneSub}>Baseline metabolic burn & focus enhancer</Text>
+                      <Text style={styles.milestoneSub}>
+                        Baseline metabolic burn & focus enhancer
+                      </Text>
                     </View>
                   </View>
 
@@ -471,7 +454,9 @@ export function WorkoutModal({
                     />
                     <View style={styles.milestoneTextCol}>
                       <Text style={styles.milestoneTitle}>10,000 Steps · Peak Health Goal</Text>
-                      <Text style={styles.milestoneSub}>Maximizes 15-pt physical domain contribution</Text>
+                      <Text style={styles.milestoneSub}>
+                        Maximizes 15-pt physical domain contribution
+                      </Text>
                     </View>
                   </View>
                 </View>
@@ -479,7 +464,11 @@ export function WorkoutModal({
                 {/* Save Daily Steps Button */}
                 <View style={styles.btnRow}>
                   <Button
-                    title={savingSteps ? 'Saving...' : `Save Daily Steps (${dailySteps.toLocaleString()})`}
+                    title={
+                      savingSteps
+                        ? 'Saving...'
+                        : `Save Daily Steps (${dailySteps.toLocaleString()})`
+                    }
                     onPress={handleSaveDailySteps}
                     disabled={savingSteps}
                     variant="primary"
@@ -509,8 +498,9 @@ export function WorkoutModal({
                             ? consistency.rest_days_adherence <= 1
                               ? consistency.rest_days_adherence * 100
                               : consistency.rest_days_adherence
-                            : consistency.rest_day_adherence_pct ?? 100
-                        )}%
+                            : (consistency.rest_day_adherence_pct ?? 100)
+                        )}
+                        %
                       </Text>
                     </View>
                     <View style={styles.consDiv} />
@@ -531,8 +521,8 @@ export function WorkoutModal({
                                   skipRatio > 0.6
                                     ? '#FF5A5F'
                                     : skipRatio > 0.3
-                                    ? '#FF9F43'
-                                    : '#557520',
+                                      ? '#FF9F43'
+                                      : '#557520',
                               },
                             ]}
                           >
@@ -553,10 +543,7 @@ export function WorkoutModal({
                       <Pressable
                         key={act.id}
                         onPress={() => setSelectedActivity(act.id)}
-                        style={[
-                          styles.actPill,
-                          isSelected && styles.actPillSelected,
-                        ]}
+                        style={[styles.actPill, isSelected && styles.actPillSelected]}
                         accessibilityRole="button"
                         accessibilityLabel={act.label}
                       >
@@ -565,12 +552,7 @@ export function WorkoutModal({
                           size={16}
                           color={isSelected ? '#FFFFFF' : colors.primaryText}
                         />
-                        <Text
-                          style={[
-                            styles.actLabel,
-                            isSelected && styles.actLabelSelected,
-                          ]}
-                        >
+                        <Text style={[styles.actLabel, isSelected && styles.actLabelSelected]}>
                           {act.label}
                         </Text>
                       </Pressable>
@@ -584,10 +566,7 @@ export function WorkoutModal({
                     <Text style={styles.durationTitle}>Workout Duration</Text>
                     <Pressable
                       onPress={handleToggleStopwatch}
-                      style={[
-                        styles.stopwatchBtn,
-                        isLiveActive && styles.stopwatchBtnActive,
-                      ]}
+                      style={[styles.stopwatchBtn, isLiveActive && styles.stopwatchBtnActive]}
                     >
                       <Ionicons
                         name={isLiveActive ? 'pause' : 'play'}
@@ -595,7 +574,11 @@ export function WorkoutModal({
                         color={isLiveActive ? '#FFF' : colors.darkButton}
                       />
                       <Text style={[styles.stopwatchText, isLiveActive && { color: '#FFF' }]}>
-                        {isLiveActive ? 'Pause Timer' : elapsedSeconds > 0 ? 'Resume Timer' : 'Live Stopwatch'}
+                        {isLiveActive
+                          ? 'Pause Timer'
+                          : elapsedSeconds > 0
+                            ? 'Resume Timer'
+                            : 'Live Stopwatch'}
                       </Text>
                     </Pressable>
                   </View>
@@ -639,17 +622,9 @@ export function WorkoutModal({
                       <Pressable
                         key={lvl}
                         onPress={() => setIntensity(lvl)}
-                        style={[
-                          styles.intensityPill,
-                          isSel && styles.intensityPillSelected,
-                        ]}
+                        style={[styles.intensityPill, isSel && styles.intensityPillSelected]}
                       >
-                        <Text
-                          style={[
-                            styles.intensityText,
-                            isSel && styles.intensityTextSelected,
-                          ]}
-                        >
+                        <Text style={[styles.intensityText, isSel && styles.intensityTextSelected]}>
                           {lvl.charAt(0).toUpperCase() + lvl.slice(1)}
                         </Text>
                       </Pressable>
@@ -666,7 +641,9 @@ export function WorkoutModal({
                   <View style={styles.consDiv} />
                   <Pressable
                     style={styles.metCol}
-                    onPress={() => setWorkoutStepsOverride((prev) => (prev ? prev + 500 : estimatedSteps + 500))}
+                    onPress={() =>
+                      setWorkoutStepsOverride((prev) => (prev ? prev + 500 : estimatedSteps + 500))
+                    }
                     accessibilityRole="button"
                     accessibilityLabel="Adjust workout steps"
                   >
@@ -697,7 +674,11 @@ export function WorkoutModal({
                 {/* Submit Workout */}
                 <View style={styles.btnRow}>
                   <Button
-                    title={loading ? 'Recording...' : `Log ${effectiveDuration}m Workout (~${currentWorkoutSteps} steps)`}
+                    title={
+                      loading
+                        ? 'Recording...'
+                        : `Log ${effectiveDuration}m Workout (~${currentWorkoutSteps} steps)`
+                    }
                     onPress={handleSubmitWorkout}
                     disabled={loading}
                     variant="primary"

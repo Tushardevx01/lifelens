@@ -12,7 +12,7 @@ import {
   KeyboardAvoidingView,
   Platform,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -54,18 +54,18 @@ export function ExperimentModal({
 
   useEffect(() => {
     if (visible) {
-      if (initialData) {
-        if (initialData.title) setTitle(initialData.title);
-        if (initialData.hypothesis) setHypothesis(initialData.hypothesis);
-        if (initialData.target_metric) {
-          setTargetMetric(initialData.target_metric);
-          const found = METRICS.find((m) => m.id === initialData.target_metric);
-          if (found) setDesiredDirection(found.defaultDir as 'INCREASE' | 'DECREASE');
-        }
-        if (initialData.desired_direction) setDesiredDirection(initialData.desired_direction);
-        if (initialData.intervention_rule) setInterventionRule(initialData.intervention_rule);
-        if (initialData.duration_days) setDurationDays(initialData.duration_days);
-      }
+      setTitle(initialData?.title ?? '');
+      setHypothesis(initialData?.hypothesis ?? '');
+      const metric = initialData?.target_metric ?? 'sleep_hours';
+      setTargetMetric(metric);
+      const found = METRICS.find((m) => m.id === metric);
+      setDesiredDirection(
+        initialData?.desired_direction ??
+          (found?.defaultDir as 'INCREASE' | 'DECREASE') ??
+          'INCREASE'
+      );
+      setInterventionRule(initialData?.intervention_rule ?? '');
+      setDurationDays(initialData?.duration_days ?? 7);
 
       // Fetch templates
       experimentsApi
@@ -129,12 +129,7 @@ export function ExperimentModal({
   };
 
   return (
-    <Modal
-      visible={visible}
-      animationType="slide"
-      transparent
-      onRequestClose={onClose}
-    >
+    <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <KeyboardAvoidingView
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
         style={styles.overlay}
@@ -182,9 +177,9 @@ export function ExperimentModal({
                     >
                       <Ionicons
                         name={
-                          ((tpl.icon_name || 'flask-outline') as React.ComponentProps<
+                          (tpl.icon_name || 'flask-outline') as React.ComponentProps<
                             typeof Ionicons
-                          >['name'])
+                          >['name']
                         }
                         size={18}
                         color={colors.primary}
@@ -207,10 +202,7 @@ export function ExperimentModal({
                 {METRICS.map((m) => (
                   <Pressable
                     key={m.id}
-                    style={[
-                      styles.metricPill,
-                      targetMetric === m.id && styles.metricPillActive,
-                    ]}
+                    style={[styles.metricPill, targetMetric === m.id && styles.metricPillActive]}
                     onPress={() => selectMetric(m.id)}
                   >
                     <Text
@@ -349,8 +341,8 @@ export function ExperimentModal({
             <View style={styles.infoBox}>
               <Ionicons name="analytics-outline" size={18} color={colors.darkButton} />
               <Text style={styles.infoText}>
-                LifeLens will automatically compute your 14-day baseline distribution prior to start date,
-                and calculate Cohen's d effect size once the treatment period concludes.
+                LifeLens will automatically compute your 14-day baseline distribution prior to start
+                date, and calculate Cohen's d effect size once the treatment period concludes.
               </Text>
             </View>
           </ScrollView>

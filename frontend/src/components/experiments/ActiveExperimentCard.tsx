@@ -1,17 +1,11 @@
 import React, { useState } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  Pressable,
-  ActivityIndicator,
-  Alert,
-} from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, Pressable, ActivityIndicator, Alert } from 'react-native';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
 import { experimentsApi } from '@/src/services/api';
+import { getTodayIsoLocal } from '@/src/utils/entryValidation';
 import type { ActiveExperimentProgress } from '@/src/types/api.types';
 
 interface ActiveExperimentCardProps {
@@ -31,7 +25,7 @@ export function ActiveExperimentCard({
   const handleCheckin = async (adhered: boolean) => {
     try {
       setSubmitting(true);
-      const todayStr = new Date().toISOString().split('T')[0];
+      const todayStr = getTodayIsoLocal();
       await experimentsApi.checkin(exp.id, {
         date: todayStr,
         adhered,
@@ -75,7 +69,12 @@ export function ActiveExperimentCard({
       {/* Title & Intervention Rule */}
       <Text style={styles.title}>{exp.title}</Text>
       <View style={styles.ruleBox}>
-        <Ionicons name="checkbox-outline" size={15} color={colors.darkButton} style={styles.ruleIcon} />
+        <Ionicons
+          name="checkbox-outline"
+          size={15}
+          color={colors.darkButton}
+          style={styles.ruleIcon}
+        />
         <Text style={styles.ruleText}>
           <Text style={styles.ruleLabel}>Rule: </Text>
           {exp.intervention_rule}
@@ -111,7 +110,9 @@ export function ActiveExperimentCard({
         <View style={styles.metricItem}>
           <Text style={styles.metricEyebrow}>CURRENT AVG</Text>
           <Text style={styles.metricVal}>
-            {progress.current_treatment_mean !== null ? progress.current_treatment_mean.toFixed(1) : '—'}
+            {progress.current_treatment_mean !== null
+              ? progress.current_treatment_mean.toFixed(1)
+              : '—'}
           </Text>
         </View>
 
@@ -128,12 +129,10 @@ export function ActiveExperimentCard({
               color={deltaPositive ? colors.green : colors.orange}
             />
             <Text
-              style={[
-                styles.deltaText,
-                { color: deltaPositive ? colors.green : colors.orange },
-              ]}
+              style={[styles.deltaText, { color: deltaPositive ? colors.green : colors.orange }]}
             >
-              {signStr}{delta.toFixed(1)} ({deltaPct !== null ? `${deltaPct}%` : ''})
+              {signStr}
+              {delta.toFixed(1)} ({deltaPct !== null ? `${deltaPct}%` : ''})
             </Text>
           </View>
         )}
@@ -144,7 +143,8 @@ export function ActiveExperimentCard({
         <View style={styles.checkinHeaderRow}>
           <Text style={styles.checkinPrompt}>Today's Adherence</Text>
           <Text style={styles.adherenceRateText}>
-            {progress.current_adherence_rate}% adherence ({progress.days_adhered}/{progress.checkins_completed}d)
+            {progress.current_adherence_rate}% adherence ({progress.days_adhered}/
+            {progress.checkins_completed}d)
           </Text>
         </View>
 

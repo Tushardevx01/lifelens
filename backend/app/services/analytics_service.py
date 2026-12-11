@@ -25,14 +25,31 @@ async def compute_and_store_features(
     """
     uid = uuid.UUID(user_id)
 
-    # Load all entries for this user
+    # Load at most 31 entries up to entry_date (sufficient for 30d rolling + 7d rolling + lag1)
+    # with column projection to avoid transferring unused text/metadata columns.
     stmt = (
-        select(DailyEntry)
-        .where(DailyEntry.user_id == uid)
-        .order_by(DailyEntry.date.asc())
+        select(
+            DailyEntry.user_id,
+            DailyEntry.date,
+            DailyEntry.sleep_hours,
+            DailyEntry.sleep_quality,
+            DailyEntry.screen_time_hours,
+            DailyEntry.social_media_hours,
+            DailyEntry.steps,
+            DailyEntry.active_minutes,
+            DailyEntry.calories_burned,
+            DailyEntry.deep_work_hours,
+            DailyEntry.tasks_completed,
+            DailyEntry.daily_spend,
+            DailyEntry.mood_score,
+            DailyEntry.energy_level,
+        )
+        .where(and_(DailyEntry.user_id == uid, DailyEntry.date <= entry_date))
+        .order_by(DailyEntry.date.desc())
+        .limit(31)
     )
     result = await db.execute(stmt)
-    entries = result.scalars().all()
+    entries = list(reversed(result.all()))
 
     if not entries:
         return None
@@ -64,6 +81,8 @@ async def compute_and_store_features(
         return None
 
     row = target_row.iloc[0]
+    raw_mood = row.get('mood_score')
+    clean_mood = None if raw_mood is None or pd.isna(raw_mood) else float(raw_mood)
 
     # Compute life score
     life_data = compute_life_score(
@@ -71,7 +90,7 @@ async def compute_and_store_features(
         productivity_score=row.get('productivity_score', 0),
         activity_index=row.get('activity_index', 0),
         finance_score=row.get('finance_score', 0),
-        mood_score=row.get('mood_score'),
+        mood_score=clean_mood,
     )
 
     # Upsert into engineered_features
@@ -105,6 +124,7 @@ async def compute_and_store_features(
     feat.screen_time_lag1 = row.get('screen_time_lag1')
     feat.activity_index_lag1 = row.get('activity_index_lag1')
     feat.mood_score_lag1 = row.get('mood_score_lag1')
+    feat.productivity_score_lag1 = row.get('productivity_score_lag1')
 
     # Life score
     feat.life_score = life_data['life_score']

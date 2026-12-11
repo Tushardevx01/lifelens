@@ -11,7 +11,7 @@ import {
   Alert,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { router } from 'expo-router';
 
 import { colors } from '@/src/theme/colors';
@@ -42,9 +42,7 @@ function formatDate(dateStr: string): { formattedDate: string; dayOfWeek: string
 
       const today = new Date();
       const isToday =
-        today.getFullYear() === year &&
-        today.getMonth() === month &&
-        today.getDate() === day;
+        today.getFullYear() === year && today.getMonth() === month && today.getDate() === day;
 
       const yesterday = new Date();
       yesterday.setDate(yesterday.getDate() - 1);
@@ -90,7 +88,7 @@ function calculateStreak(entries: DailyEntry[]): number {
       break;
     }
   }
-  return Math.max(streak, entries.length > 0 ? 1 : 0);
+  return streak;
 }
 
 export default function HistoryScreen() {
@@ -106,18 +104,21 @@ export default function HistoryScreen() {
       let startStr: string | undefined = undefined;
       const now = new Date();
 
+      const fmtLocal = (d: Date) =>
+        `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
       if (timeRange === '7D') {
         const d = new Date();
         d.setDate(now.getDate() - 7);
-        startStr = d.toISOString().split('T')[0];
+        startStr = fmtLocal(d);
       } else if (timeRange === '30D') {
         const d = new Date();
         d.setDate(now.getDate() - 30);
-        startStr = d.toISOString().split('T')[0];
+        startStr = fmtLocal(d);
       } else if (timeRange === '90D') {
         const d = new Date();
         d.setDate(now.getDate() - 90);
-        startStr = d.toISOString().split('T')[0];
+        startStr = fmtLocal(d);
       }
 
       const list = await entriesApi.listAll(startStr);
@@ -147,26 +148,22 @@ export default function HistoryScreen() {
   };
 
   const handleDelete = (entryDate: string) => {
-    Alert.alert(
-      'Delete Entry',
-      `Permanently delete daily entry for ${entryDate}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Delete',
-          style: 'destructive',
-          onPress: async () => {
-            try {
-              await entriesApi.delete(entryDate);
-              fetchEntries();
-            } catch (err: unknown) {
-              const msg = err instanceof Error ? err.message : 'Could not delete entry.';
-              Alert.alert('Delete failed', msg);
-            }
-          },
+    Alert.alert('Delete Entry', `Permanently delete daily entry for ${entryDate}?`, [
+      { text: 'Cancel', style: 'cancel' },
+      {
+        text: 'Delete',
+        style: 'destructive',
+        onPress: async () => {
+          try {
+            await entriesApi.delete(entryDate);
+            fetchEntries();
+          } catch (err: unknown) {
+            const msg = err instanceof Error ? err.message : 'Could not delete entry.';
+            Alert.alert('Delete failed', msg);
+          }
         },
-      ]
-    );
+      },
+    ]);
   };
 
   // Filtered entries
@@ -236,7 +233,9 @@ export default function HistoryScreen() {
           <View style={styles.headerTop}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: spacing.sm }}>
               <Pressable
-                onPress={() => (router.canGoBack() ? router.back() : router.replace('/(tabs)/home'))}
+                onPress={() =>
+                  router.canGoBack() ? router.back() : router.replace('/(tabs)/home')
+                }
                 accessibilityRole="button"
                 accessibilityLabel="Back to Home"
                 hitSlop={8}
@@ -268,12 +267,7 @@ export default function HistoryScreen() {
                 accessibilityLabel={`Filter history by ${r}`}
                 accessibilityState={{ selected: timeRange === r }}
               >
-                <Text
-                  style={[
-                    styles.rangePillText,
-                    timeRange === r && styles.rangePillTextActive,
-                  ]}
-                >
+                <Text style={[styles.rangePillText, timeRange === r && styles.rangePillTextActive]}>
                   {r}
                 </Text>
               </Pressable>
@@ -302,20 +296,12 @@ export default function HistoryScreen() {
               <Pressable
                 key={sf}
                 onPress={() => setScoreFilter(sf)}
-                style={[
-                  styles.filterPill,
-                  scoreFilter === sf && styles.filterPillActive,
-                ]}
+                style={[styles.filterPill, scoreFilter === sf && styles.filterPillActive]}
                 accessibilityRole="button"
                 accessibilityLabel={`Filter by ${sf}`}
                 accessibilityState={{ selected: scoreFilter === sf }}
               >
-                <Text
-                  style={[
-                    styles.filterText,
-                    scoreFilter === sf && styles.filterTextActive,
-                  ]}
-                >
+                <Text style={[styles.filterText, scoreFilter === sf && styles.filterTextActive]}>
                   {sf}
                 </Text>
               </Pressable>
@@ -376,7 +362,12 @@ export default function HistoryScreen() {
                     </View>
 
                     <View style={styles.scoreContainer}>
-                      <Text style={[styles.scoreNumber, { color: getScoreClassification(life_score).color }]}>
+                      <Text
+                        style={[
+                          styles.scoreNumber,
+                          { color: getScoreClassification(life_score).color },
+                        ]}
+                      >
                         {life_score.toFixed(1)}
                       </Text>
                       <ScoreBadge score={life_score} size="xs" />

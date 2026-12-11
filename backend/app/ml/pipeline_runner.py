@@ -82,6 +82,9 @@ def run_pipeline(
     user_id: str,
     entry_date: date,
     force_retrain: bool = False,
+    sleep_target_hours: float = 8.0,
+    step_goal: int = 8000,
+    monthly_budget: float = 35000.0,
 ) -> PipelineResult:
     """
     Run the full ML pipeline for one user synchronously.
@@ -191,8 +194,8 @@ def run_pipeline(
         insight_data = {
             'sleep_hours':           float(row.get('sleep_hours', 0)),
             'sleep_score':           float(row.get('sleep_score', 0)),
-            'sleep_7d_avg':          float(row.get('sleep_7d_avg', 8)),
-            'sleep_7d_std':          float(row.get('sleep_7d_std', 0)),
+            'sleep_7d_avg':          float(row.get('sleep_hours_7d_avg', row.get('sleep_hours', 8))),
+            'sleep_7d_std':          float(row.get('sleep_hours_7d_std', 0)),
             'screen_time_hours':     float(row.get('screen_time_hours', 0)),
             'social_media_hours':    row.get('social_media_hours'),
             'steps':                 int(row.get('steps', 0)),
@@ -211,9 +214,12 @@ def run_pipeline(
             'is_anomaly':            result.is_anomaly,
             'anomaly_score':         result.anomaly_score or 0,
             'primary_anomaly_feature': result.primary_anomaly_feature,
-            # Context for self-gating rules
+            # Context for self-gating rules & personalized goals
             'days_tracked':          len(df),
             'data_maturity':         maturity.value,
+            'sleep_target_hours':    sleep_target_hours,
+            'step_goal':             step_goal,
+            'monthly_budget':        monthly_budget,
         }
         result.insights = run_insight_engine(insight_data)
     except Exception as e:

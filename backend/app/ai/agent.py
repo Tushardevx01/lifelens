@@ -12,7 +12,7 @@ Orchestrates:
 
 from __future__ import annotations
 import logging
-from typing import Dict, Any, List, Optional, Tuple
+from typing import Dict, Any, List, Optional, Tuple, Callable, Awaitable
 
 try:
     from sqlalchemy.ext.asyncio import AsyncSession
@@ -77,8 +77,7 @@ def detect_tool_intents(query: str) -> List[Tuple[str, Dict[str, Any]]]:
 
     # General Life Score / Overview
     if any(k in q for k in ["lifescore", "life score", "overview", "how am i doing", "overall", "summary", "score"]):
-        if not tools_to_run:
-            tools_to_run.append(("get_life_score_overview", {}))
+        tools_to_run.append(("get_life_score_overview", {}))
 
     # Default if no specific domain recognized
     if not tools_to_run:
@@ -279,6 +278,7 @@ async def run_conversational_agent(
     user_id: str,
     user_message: str,
     conversation_history: Optional[List[Dict[str, str]]] = None,
+    on_tool_start: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None,
 ) -> Dict[str, Any]:
     """
     Main entry point for user interaction with LifeLens AI Companion.
@@ -326,6 +326,8 @@ async def run_conversational_agent(
     collected_cards: List[Dict[str, Any]] = []
 
     for tool_name, tool_args in tools_to_run:
+        if on_tool_start is not None:
+            await on_tool_start(tool_name, tool_args)
         tool_result = await execute_tool(tool_name, tool_args, db=db, user_id=user_id)
         executed_tools.append({
             "tool": tool_name,

@@ -1,15 +1,23 @@
 import { Tabs } from 'expo-router';
+import { useEffect } from 'react';
 import FloatingTabBar from '@/src/components/navigation/FloatingTabBar';
+import { OfflineOutboxBanner } from '@/src/components/ui/OfflineOutboxBanner';
+import { restoreAutoTracking } from '@/src/services/autoTrackingService';
 
 export default function TabLayout() {
+  // Resume the user's tracking choice after a relaunch.
+  useEffect(() => {
+    restoreAutoTracking().catch(() => {});
+  }, []);
+
   return (
-    <Tabs
+    <>
+      <OfflineOutboxBanner />
+      <Tabs
       screenOptions={{
         headerShown: false,
       }}
-      tabBar={(props) => (
-        <FloatingTabBar {...props} />
-      )}
+      tabBar={(props) => <FloatingTabBar {...props} />}
     >
       <Tabs.Screen
         name="home"
@@ -38,15 +46,16 @@ export default function TabLayout() {
       <Tabs.Screen
         name="history"
         options={{
-          href: null,
+          tabBarItemStyle: { display: 'none' },
         }}
       />
       <Tabs.Screen
         name="analytics"
         options={{
-          href: null,
+          tabBarItemStyle: { display: 'none' },
         }}
       />
     </Tabs>
+    </>
   );
 }

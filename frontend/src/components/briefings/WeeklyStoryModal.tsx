@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -12,7 +12,7 @@ import {
   Platform,
   ActivityIndicator,
 } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
@@ -39,12 +39,17 @@ export function WeeklyStoryModal({
   const insets = useSafeAreaInsets();
   const [exportedToast, setExportedToast] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const toastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   if (!story) return null;
 
-  const avgScore = Number.isFinite(story.avg_life_score)
-    ? Math.round(story.avg_life_score)
-    : null;
+  const avgScore = Number.isFinite(story.avg_life_score) ? Math.round(story.avg_life_score) : null;
   const avgClass = getScoreClassification(avgScore);
   const delta = story.life_score_trend_delta || 0;
   const deltaSign = delta >= 0 ? '+' : '';
@@ -74,7 +79,8 @@ export function WeeklyStoryModal({
         });
       }
       setExportedToast(true);
-      setTimeout(() => setExportedToast(false), 3000);
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+      toastTimerRef.current = setTimeout(() => setExportedToast(false), 3000);
       Alert.alert('Report Exported', `Weekly review report exported as ${format.toUpperCase()}.`);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Failed to export weekly review.';
@@ -99,7 +105,8 @@ export function WeeklyStoryModal({
                 message: `${story.title}\nAverage LifeScore: ${avgScore ?? '—'}/100 (${deltaSign}${delta})\n\nTop Wins:\n${story.top_wins.map((w) => `• ${w}`).join('\n')}\n\nTracked with LifeLens AI.`,
               });
               setExportedToast(true);
-              setTimeout(() => setExportedToast(false), 3000);
+              if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+              toastTimerRef.current = setTimeout(() => setExportedToast(false), 3000);
             } catch {
               // Handled gracefully
             }
@@ -173,15 +180,15 @@ export function WeeklyStoryModal({
               </Text>
             </View>
             <View style={styles.scoreBadge}>
-              <Text
-                style={[
-                  styles.scoreHeroValue,
-                  avgClass.isValid && { color: avgClass.color },
-                ]}
-              >
+              <Text style={[styles.scoreHeroValue, avgClass.isValid && { color: avgClass.color }]}>
                 {avgScore ?? '—'}
               </Text>
-              <ScoreBadge score={avgScore} size="xs" showScore={false} style={{ marginVertical: 2 }} />
+              <ScoreBadge
+                score={avgScore}
+                size="xs"
+                showScore={false}
+                style={{ marginVertical: 2 }}
+              />
               <Text style={styles.scoreHeroDelta}>
                 {deltaSign}
                 {delta} pts
@@ -247,9 +254,7 @@ export function WeeklyStoryModal({
                 <Ionicons name="rocket-outline" size={20} color={colors.darkButton} />
                 <Text style={styles.recTitle}>Recommended Next Week Challenge</Text>
               </View>
-              <Text style={styles.recChallengeTitle}>
-                {story.next_week_recommendation.title}
-              </Text>
+              <Text style={styles.recChallengeTitle}>{story.next_week_recommendation.title}</Text>
               <Text style={styles.recRule}>
                 Rule: &quot;{story.next_week_recommendation.rule}&quot;
               </Text>
@@ -530,4 +535,3 @@ const styles = StyleSheet.create({
     fontWeight: '600',
   },
 });
-

@@ -5,7 +5,14 @@
  * in-memory caching to eliminate redundant parallel API calls during tab switching.
  */
 
-import { getBaseUrl, authHeaders, fetchWithTimeout, getCurrentUserId, getAccessToken } from './client';
+import {
+  getBaseUrl,
+  fetchWithTimeout,
+  fetchWithAuthRetry,
+  getCurrentUserId,
+  getAccessToken,
+  hydrateSessionFromStorage,
+} from './client';
 import { analyticsApi } from './analyticsApi';
 import { briefingsApi } from './briefingsApi';
 import { forecastsApi } from './forecastsApi';
@@ -13,6 +20,7 @@ import { entriesApi } from './entriesApi';
 import { offlineSyncService } from '@/src/services/offlineSyncService';
 import { mockDashboardData } from '@/src/features/dashboard/dashboard.data';
 import { queryCache } from '@/src/utils/queryCache';
+import { isTestEnvironment } from '@/src/utils/platform';
 import type {
   DashboardData,
   LifeScore,
@@ -26,6 +34,7 @@ import type {
 import type { CorrelationResponse, AnomalyResponse, DailyEntry } from '@/src/types/api.types';
 
 export const emptyDashboardData: DashboardData = {
+  daysTracked: 0,
   lifeScore: {
     overall: 0,
     sleep: 0,
@@ -62,7 +71,10 @@ export const emptyDashboardData: DashboardData = {
   latestEntry: null,
 };
 
-export async function checkBackendHealth(): Promise<{
+export async function checkBackendHealth(
+  urlOverride?: string,
+  timeoutMs = 3000
+): Promise<{
   ok: boolean;
   status?: string;
   database?: string;
@@ -70,12 +82,12 @@ export async function checkBackendHealth(): Promise<{
   version?: string;
   error?: string;
 }> {
-  const baseUrl = getBaseUrl();
+  const baseUrl = (urlOverride ?? getBaseUrl()).trim().replace(/\/+$/, '');
   if (!baseUrl) {
     return { ok: false, error: 'BASE_URL is not defined in configuration.' };
   }
   try {
-    const res = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, 3000);
+    const res = await fetchWithTimeout(`${baseUrl}/health`, { method: 'GET' }, timeoutMs);
     if (!res.ok) {
       return { ok: false, error: `Backend responded with HTTP status ${res.status}` };
     }
@@ -103,29 +115,31 @@ export const systemApi = {
  * while revalidating in the background.
  */
 export async function getDashboardData(forceRefresh = false): Promise<DashboardData> {
-  const isTestEnv =
-    typeof process !== 'undefined' &&
-    (process.env.NODE_ENV === 'test' ||
-     process.env.npm_lifecycle_event === 'test' ||
-     Boolean(process.env.NODE_TEST_CONTEXT) ||
-     Boolean(process.env.JEST_WORKER_ID) ||
-     (Array.isArray(process.argv) && process.argv.some((arg) => arg.includes('test'))));
+  const isTestEnv = isTestEnvironment();
 
   if (!getBaseUrl()) return isTestEnv ? mockDashboardData : emptyDashboardData;
 
   const fetcher = async (): Promise<DashboardData> => {
     try {
-      const [dashRes, predRes, clustersRes, correlationsRes, anomaliesRes, morningRes, risksRes, latestEntries] =
-        await Promise.all([
-          analyticsApi.getDashboard(),
-          analyticsApi.getTomorrowPrediction().catch(() => null),
-          analyticsApi.getClusters().catch(() => null),
-          analyticsApi.getCorrelations().catch(() => [] as CorrelationResponse[]),
-          analyticsApi.getAnomalies(7).catch(() => [] as AnomalyResponse[]),
-          briefingsApi.getMorning().catch(() => null),
-          forecastsApi.getRisks().catch(() => null),
-          entriesApi.list(undefined, undefined, 1, 1).catch(() => [] as DailyEntry[]),
-        ]);
+      const [
+        dashRes,
+        predRes,
+        clustersRes,
+        correlationsRes,
+        anomaliesRes,
+        morningRes,
+        risksRes,
+        latestEntries,
+      ] = await Promise.all([
+        analyticsApi.getDashboard(),
+        analyticsApi.getTomorrowPrediction().catch(() => null),
+        analyticsApi.getClusters().catch(() => null),
+        analyticsApi.getCorrelations().catch(() => [] as CorrelationResponse[]),
+        analyticsApi.getAnomalies(7).catch(() => [] as AnomalyResponse[]),
+        briefingsApi.getMorning().catch(() => null),
+        forecastsApi.getRisks().catch(() => null),
+        entriesApi.list(undefined, undefined, 1, 1).catch(() => [] as DailyEntry[]),
+      ]);
 
       const lifeScore: LifeScore = {
         overall: dashRes.life_score ?? 0,
@@ -163,15 +177,15 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardD
         active: true,
       }));
 
-      const correlations: Correlation[] = (Array.isArray(correlationsRes) ? correlationsRes : []).map(
-        (c, idx) => ({
-          id: idx.toString(),
-          score: c.r,
-          positive: c.r > 0,
-          title: `${c.name_a} & ${c.name_b}`,
-          description: c.insight_message,
-        })
-      );
+      const correlations: Correlation[] = (
+        Array.isArray(correlationsRes) ? correlationsRes : []
+      ).map((c, idx) => ({
+        id: idx.toString(),
+        score: c.r,
+        positive: c.r > 0,
+        title: `${c.name_a} & ${c.name_b}`,
+        description: c.insight_message,
+      }));
 
       const anomalies: AnomalyAlert[] = (Array.isArray(anomaliesRes) ? anomaliesRes : []).map(
         (a, idx) => ({
@@ -184,6 +198,7 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardD
       );
 
       const result: DashboardData = {
+        daysTracked: dashRes.days_tracked ?? 0,
         lifeScore,
         insight: {
           id: '1',
@@ -195,7 +210,12 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardD
         },
         scoreBreakdown: [
           { category: 'sleep', score: lifeScore.sleep, weight: 0.25, color: '#7C3AED' },
-          { category: 'productivity', score: lifeScore.productivity, weight: 0.25, color: '#2563EB' },
+          {
+            category: 'productivity',
+            score: lifeScore.productivity,
+            weight: 0.25,
+            color: '#2563EB',
+          },
           { category: 'health', score: lifeScore.health, weight: 0.25, color: '#16A34A' },
           { category: 'finance', score: lifeScore.finance, weight: 0.25, color: '#EA580C' },
         ],
@@ -236,18 +256,16 @@ export async function getDashboardData(forceRefresh = false): Promise<DashboardD
  * Reconciles offline mutation queue by sending pending mutations to the server.
  */
 export async function syncOfflineMutations() {
-  const currentUserId = getCurrentUserId();
-  const token = getAccessToken();
+  const { userId: currentUserId, token } = await hydrateSessionFromStorage();
   if (!currentUserId || !token) {
     return { totalProcessed: 0, succeeded: 0, failed: 0, results: [] };
   }
   return offlineSyncService.reconcilePendingMutations(async (mut) => {
-    const headers = authHeaders();
-    const res = await fetchWithTimeout(`${getBaseUrl()}${mut.endpoint}`, {
+    const res = await fetchWithAuthRetry(mut.endpoint, (headers) => ({
       method: mut.method,
       headers,
       body: mut.method === 'DELETE' ? undefined : mut.payloadJson,
-    });
+    }));
     // Treat 2xx and 409 Conflict (already created / idempotent duplicate) as reconciled
     if (res.ok || res.status === 409) return true;
     // Deleting an entry that never reached the server is already the desired end state.
@@ -255,9 +273,8 @@ export async function syncOfflineMutations() {
 
     // An offline update for a date that was never created cannot be replayed as PUT;
     // recreate it with the update fields merged over the same defaults the app uses locally.
-    const entryMatch = mut.method === 'PUT'
-      ? mut.endpoint.match(/^\/api\/entries\/(\d{4}-\d{2}-\d{2})$/)
-      : null;
+    const entryMatch =
+      mut.method === 'PUT' ? mut.endpoint.match(/^\/api\/entries\/(\d{4}-\d{2}-\d{2})$/) : null;
     if (entryMatch && res.status === 404) {
       let update: Record<string, unknown> = {};
       try {
@@ -265,7 +282,7 @@ export async function syncOfflineMutations() {
       } catch {
         // Fall through and create with defaults only.
       }
-      const created = await fetchWithTimeout(`${getBaseUrl()}/api/entries/`, {
+      const created = await fetchWithAuthRetry('/api/entries/', (headers) => ({
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -278,7 +295,7 @@ export async function syncOfflineMutations() {
           ...update,
           date: entryMatch[1],
         }),
-      });
+      }));
       return created.ok || created.status === 409;
     }
     return false;

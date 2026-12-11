@@ -1,11 +1,12 @@
 import uuid
 import io
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from typing import Optional
 
 import pandas as pd
 from sqlalchemy import select, and_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status, UploadFile
 
@@ -39,7 +40,7 @@ async def create_entry(
             bedtime = datetime.strptime(data.sleep_bedtime, "%H:%M").time()
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="sleep_bedtime must be in HH:MM format"
             )
 
@@ -65,7 +66,14 @@ async def create_entry(
         notes=data.notes,
     )
     db.add(entry)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"An entry for {data.date} already exists."
+        )
     return entry
 
 
@@ -121,12 +129,22 @@ async def update_entry(
             ).time()
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
                 detail="sleep_bedtime must be in HH:MM format"
             )
 
     for field, value in update_data.items():
         setattr(entry, field, value)
+
+    if (
+        entry.social_media_hours is not None
+        and entry.screen_time_hours is not None
+        and entry.social_media_hours > entry.screen_time_hours
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="social_media_hours cannot exceed screen_time_hours",
+        )
 
     await db.flush()
     return entry
@@ -156,7 +174,7 @@ async def import_csv(
         df = pd.read_csv(io.BytesIO(content))
     except Exception as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Failed to parse CSV: {str(e)}"
         )
 
@@ -167,7 +185,7 @@ async def import_csv(
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
             detail=f"Missing required columns: {missing}"
         )
 
@@ -183,7 +201,11 @@ async def import_csv(
 
     for idx, row in df.iterrows():
         try:
-            entry_date = pd.to_datetime(row['date']).date()
+            parsed_ts = pd.to_datetime(row['date'], errors='coerce')
+            if pd.isna(parsed_ts):
+                errors.append({"row": int(idx) + 1, "error": f"Invalid date: {row.get('date')}"})
+                continue
+            entry_date = parsed_ts.date()
 
             # Reject future dates
             if entry_date > date.today():
@@ -224,9 +246,10 @@ async def import_csv(
             bedtime_val = None
             if validated.sleep_bedtime:
                 try:
-                    bedtime_val = datetime.strptime(validated.sleep_bedtime, "%H:%M").time()
+                    bedtime_val = datetime.strptime(validated.sleep_bedtime.strip(), "%H:%M").time()
                 except Exception:
-                    bedtime_val = None
+                    errors.append({"row": int(idx) + 1, "error": f"Invalid sleep_bedtime '{validated.sleep_bedtime}' (expected HH:MM)."})
+                    continue
 
             entry = DailyEntry(
                 user_id=uid,
@@ -257,7 +280,14 @@ async def import_csv(
         except Exception as e:
             errors.append({"row": int(idx) + 1, "error": str(e)})
 
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        await db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="One or more entries in the CSV conflict with existing dates.",
+        )
 
     # Compute features for every imported day, not just today, so historical
     # rows are immediately usable by analytics and ML.

@@ -2,7 +2,7 @@ import React from 'react';
 import { View, Text, StyleSheet, Pressable } from 'react-native';
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Ionicons } from '@expo/vector-icons';
+import Ionicons from '@expo/vector-icons/Ionicons';
 import { colors } from '@/src/theme/colors';
 import { spacing } from '@/src/theme/spacing';
 import { radius } from '@/src/theme/radius';
@@ -10,7 +10,7 @@ import { radius } from '@/src/theme/radius';
 export default function ModalScreen() {
   return (
     <View style={styles.container}>
-      <StatusBar style="light" />
+      <StatusBar style="dark" />
       <View style={styles.content}>
         <View style={styles.iconCircle}>
           <Ionicons name="sparkles" size={32} color={colors.primary} />
@@ -20,7 +20,8 @@ export default function ModalScreen() {
         <Text style={styles.badge}>INTELLIGENCE ENGINE v2.4.0</Text>
 
         <Text style={styles.description}>
-          LifeLens correlates biometric telemetry, focus sessions, screen time, and finances to synthesize predictive lifestyle intelligence and personalized behavioral interventions.
+          LifeLens correlates biometric telemetry, focus sessions, screen time, and finances to
+          synthesize predictive lifestyle intelligence and personalized behavioral interventions.
         </Text>
 
         <View style={styles.featuresList}>
@@ -62,10 +63,10 @@ const styles = StyleSheet.create({
   content: {
     width: '100%',
     maxWidth: 440,
-    backgroundColor: '#181A1D',
+    backgroundColor: colors.surface,
     borderRadius: radius.xxl,
     borderWidth: 1,
-    borderColor: '#2A2E33',
+    borderColor: colors.border,
     padding: spacing.xl,
     alignItems: 'center',
   },
@@ -73,12 +74,12 @@ const styles = StyleSheet.create({
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: 'rgba(184, 255, 61, 0.12)',
+    backgroundColor: 'rgba(255, 185, 142, 0.16)',
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: spacing.md,
     borderWidth: 1,
-    borderColor: 'rgba(184, 255, 61, 0.25)',
+    borderColor: colors.border,
   },
   title: {
     fontSize: 20,
@@ -109,7 +110,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: '#1E2226',
+    backgroundColor: colors.surfaceElevated,
     borderRadius: radius.md,
     padding: spacing.sm,
   },
@@ -127,6 +128,6 @@ const styles = StyleSheet.create({
   closeBtnText: {
     fontSize: 14,
     fontWeight: '800',
-    color: colors.background,
+    color: colors.textPrimary,
   },
 });

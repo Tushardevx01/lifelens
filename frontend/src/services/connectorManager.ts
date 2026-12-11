@@ -13,15 +13,13 @@
  */
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type {
-  DataConnector,
-  DataConnectorType,
-  SyncResultResponse,
-} from '@/src/types/api.types';
+import type { DataConnector, DataConnectorType, SyncResultResponse } from '@/src/types/api.types';
 import { ingestionApi } from '@/src/services/api';
 import { syncHealthMetrics } from '@/src/services/healthSyncService';
+import { getPlatformOS } from '@/src/utils/platform';
 import { syncDeviceUsage } from '@/src/services/deviceUsageService';
 import { parseSmsBatch } from '@/src/services/smsParserService';
+import { registerBackgroundSyncTask } from '@/src/services/backgroundSyncTask';
 
 const CONNECTORS_CACHE_KEY = '@lifelens_connectors_cache';
 const LAST_SYNC_KEY = '@lifelens_last_sync_timestamp';
@@ -89,9 +87,14 @@ export async function syncAllConnectors(forceSimulation = false): Promise<SyncAl
   let totalIngested = 0;
   let totalDeduplicated = 0;
 
-  // 1. Health Sync (Apple Health / Health Connect)
+  // 1. Health Sync (Apple Health on iOS / Health Connect on Android)
+  const os = getPlatformOS();
   const healthEnabled =
-    enabledMap.get('APPLE_HEALTH') ?? enabledMap.get('GOOGLE_HEALTH_CONNECT') ?? true;
+    os === 'android'
+      ? (enabledMap.get('GOOGLE_HEALTH_CONNECT') ?? true)
+      : os === 'ios'
+        ? (enabledMap.get('APPLE_HEALTH') ?? true)
+        : (enabledMap.get('GOOGLE_HEALTH_CONNECT') ?? enabledMap.get('APPLE_HEALTH') ?? true);
   if (healthEnabled) {
     try {
       const res = await syncHealthMetrics(undefined, forceSimulation);
@@ -174,9 +177,11 @@ export async function getLastSyncTimestamp(): Promise<string | null> {
 }
 
 /**
- * Schedules daily background synchronization worker for 06:00 AM local time.
+ * Schedules daily background synchronization worker for 06:00 AM local time
+ * and registers the OS-managed BackgroundFetch task so syncing continues when suspended.
  */
 export function scheduleMorningSyncWorker(): () => void {
+  void registerBackgroundSyncTask().catch(() => false);
   const calculateDelayUntilNext6AM = () => {
     const now = new Date();
     const next6AM = new Date(now);
@@ -218,11 +223,22 @@ function getFallbackConnectors(): DataConnector[] {
   const now = new Date().toISOString();
   return [
     {
+      id: 'conn-native',
+      user_id: 'default',
+      connector_type: 'NATIVE',
+      status: 'CONNECTED',
+      is_enabled: true,
+      sync_frequency_minutes: 5,
+      total_records_synced: 0,
+      created_at: now,
+      updated_at: now,
+    },
+    {
       id: 'conn-apple-health',
       user_id: 'default',
       connector_type: 'APPLE_HEALTH',
-      status: 'CONNECTED',
-      is_enabled: true,
+      status: 'DISCONNECTED',
+      is_enabled: false,
       sync_frequency_minutes: 360,
       total_records_synced: 0,
       created_at: now,
@@ -232,8 +248,8 @@ function getFallbackConnectors(): DataConnector[] {
       id: 'conn-google-health',
       user_id: 'default',
       connector_type: 'GOOGLE_HEALTH_CONNECT',
-      status: 'CONNECTED',
-      is_enabled: true,
+      status: 'DISCONNECTED',
+      is_enabled: false,
       sync_frequency_minutes: 360,
       total_records_synced: 0,
       created_at: now,
