@@ -194,7 +194,7 @@ def parse_csv_statement(csv_text: str) -> list[dict[str, Any]]:
         except ValueError:
             continue
 
-        if not is_debit or val <= 0:
+        if not is_debit or val <= 0 or val > 10_000_000:
             continue
 
         parsed_dt = None

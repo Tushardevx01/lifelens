@@ -44,7 +44,7 @@ async def upload_csv(
     if not file.filename or not file.filename.lower().endswith('.csv'):
         from fastapi import HTTPException
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="File must be a .csv file."
         )
     result = await import_csv(db, user_id, file)
@@ -79,8 +79,9 @@ async def submit_entry(
 
     # Async: full ML pipeline — runs in Celery worker if broker is available,
     # otherwise falls back to FastAPI BackgroundTasks in non-test environments.
+    is_testing = get_settings().ENVIRONMENT.strip().lower() in ("testing", "test")
     dispatched = False
-    if await get_redis_client():
+    if not is_testing and await get_redis_client():
         try:
             from app.tasks.ml_tasks import run_full_pipeline
             run_full_pipeline.apply_async(args=[user_id, str(data.date)], retry=False)
@@ -88,7 +89,7 @@ async def submit_entry(
         except Exception as e:
             logger.info(f"Celery task not dispatched: {e}")
 
-    if not dispatched and get_settings().ENVIRONMENT.strip().lower() not in ("testing", "test"):
+    if not dispatched and not is_testing:
         from app.tasks.ml_tasks import _async_full_pipeline
         background_tasks.add_task(_async_full_pipeline, user_id, str(data.date))
 

@@ -139,7 +139,7 @@ async def get_or_create_session(
     new_session = ChatSession(
         id=uuid.uuid4(),
         user_id=u_uuid,
-        title=title or "New Conversation",
+        title=(title.strip() or "New Conversation") if title else "New Conversation",
     )
     db.add(new_session)
     await db.flush()
@@ -343,7 +343,11 @@ async def process_user_message(
     hist_res = await db.execute(hist_stmt)
     prior_msgs = list(reversed(hist_res.scalars().all()))
     conversation_history = [
-        {"sender": m.sender, "content": m.content}
+        {
+            "role": "user" if str(m.sender).upper() == "USER" else "model",
+            "sender": m.sender,
+            "content": m.content,
+        }
         for m in prior_msgs
         if m.content
     ]

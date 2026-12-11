@@ -8,21 +8,33 @@ import redis.asyncio as aioredis
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
-settings = get_settings()
 
-_redis_instance: aioredis.Redis | None = None
+# Key clients by running event loop so multi-loop test suites and worker loops
+# never reuse a transport bound to an already-closed loop.
+_redis_instances: dict[int, tuple[asyncio.AbstractEventLoop, aioredis.Redis]] = {}
 _last_failure_time: float = 0.0
 _CIRCUIT_BREAKER_COOLDOWN_SEC: float = 5.0
-_redis_init_locks: dict[int, asyncio.Lock] = {}
+_redis_init_locks: dict[int, tuple[asyncio.AbstractEventLoop, asyncio.Lock]] = {}
+
+
+def _prune_closed_loops() -> None:
+    for lid, (bound_loop, _) in list(_redis_instances.items()):
+        if bound_loop.is_closed():
+            _redis_instances.pop(lid, None)
+    for lid, (bound_loop, _) in list(_redis_init_locks.items()):
+        if bound_loop.is_closed():
+            _redis_init_locks.pop(lid, None)
 
 
 def _get_init_lock() -> asyncio.Lock:
     loop = asyncio.get_running_loop()
     loop_id = id(loop)
-    lock = _redis_init_locks.get(loop_id)
-    if lock is None:
-        lock = asyncio.Lock()
-        _redis_init_locks[loop_id] = lock
+    _prune_closed_loops()
+    entry = _redis_init_locks.get(loop_id)
+    if entry is not None and entry[0] is loop and not loop.is_closed():
+        return entry[1]
+    lock = asyncio.Lock()
+    _redis_init_locks[loop_id] = (loop, lock)
     return lock
 
 
@@ -31,35 +43,41 @@ async def get_redis_client() -> aioredis.Redis | None:
     Get or initialize async Redis connection with circuit-breaker protection.
     If Redis was recently determined unreachable, fails fast (0ms) within cooldown window.
     """
-    global _redis_instance, _last_failure_time
+    global _last_failure_time
     now = time.monotonic()
+    loop = asyncio.get_running_loop()
+    loop_id = id(loop)
+    _prune_closed_loops()
 
-    if _redis_instance is not None:
-        return _redis_instance
+    entry = _redis_instances.get(loop_id)
+    if entry is not None and entry[0] is loop and not loop.is_closed():
+        return entry[1]
 
     if now - _last_failure_time < _CIRCUIT_BREAKER_COOLDOWN_SEC:
         return None
 
     async with _get_init_lock():
-        if _redis_instance is not None:
-            return _redis_instance
+        entry = _redis_instances.get(loop_id)
+        if entry is not None and entry[0] is loop and not loop.is_closed():
+            return entry[1]
         now = time.monotonic()
         if now - _last_failure_time < _CIRCUIT_BREAKER_COOLDOWN_SEC:
             return None
 
         client: aioredis.Redis | None = None
         try:
+            current_settings = get_settings()
             client = aioredis.Redis.from_url(
-                settings.REDIS_URL,
+                current_settings.REDIS_URL,
                 decode_responses=True,
                 socket_connect_timeout=0.5,
                 socket_timeout=1.0,
                 retry_on_timeout=False,
             )
             await client.ping()
-            _redis_instance = client
+            _redis_instances[loop_id] = (loop, client)
             _last_failure_time = 0.0
-            return _redis_instance
+            return client
         except Exception as e:
             if client is not None:
                 try:
@@ -67,34 +85,43 @@ async def get_redis_client() -> aioredis.Redis | None:
                 except Exception:
                     pass
             _last_failure_time = now
-            _redis_instance = None
+            _redis_instances.pop(loop_id, None)
             logger.debug("Redis not available (%s); circuit open for %ss", e, _CIRCUIT_BREAKER_COOLDOWN_SEC)
             return None
 
 
 def mark_redis_failure() -> None:
     """Explicitly trip the circuit breaker on runtime connection drop."""
-    global _redis_instance, _last_failure_time
-    old = _redis_instance
-    _redis_instance = None
+    global _last_failure_time
     _last_failure_time = time.monotonic()
-    if old is not None:
+    _prune_closed_loops()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    entry = _redis_instances.pop(id(loop), None)
+    if entry is not None and entry[0] is loop and not loop.is_closed():
         try:
-            loop = asyncio.get_running_loop()
-            loop.create_task(old.aclose())
+            loop.create_task(entry[1].aclose())
         except Exception:
             pass
 
 
 async def close_redis_client() -> None:
-    """Close the shared async Redis client on application shutdown."""
-    global _redis_instance
-    if _redis_instance is not None:
+    """Close the async Redis client for the current running event loop."""
+    _prune_closed_loops()
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return
+
+    entry = _redis_instances.pop(id(loop), None)
+    if entry is not None and entry[0] is loop and not loop.is_closed():
         try:
-            await _redis_instance.aclose()
+            await entry[1].aclose()
         except Exception:
             pass
-        _redis_instance = None
 
 
 async def get_cached(key: str) -> Any | None:

@@ -24,11 +24,11 @@ from typing import Dict, Any, List, Optional
 
 try:
     import sqlalchemy as sa
-    from sqlalchemy import select, func, and_, desc
+    from sqlalchemy import select, func, and_, desc, or_
     from sqlalchemy.ext.asyncio import AsyncSession
 except ImportError:
     sa = None  # type: ignore
-    select = func = and_ = desc = None  # type: ignore
+    select = func = and_ = desc = or_ = None  # type: ignore
     AsyncSession = Any  # type: ignore
 
 try:
@@ -41,7 +41,7 @@ try:
         HabitLog,
     )
     from app.models.experiment import Experiment, ExperimentCheckin, ExperimentStatusEnum
-    from app.models.insight import Insight
+    from app.models.insight import Insight, InsightTypeEnum, SeverityEnum
     from app.models.engineered_features import EngineeredFeatures
 except ImportError:
     DailyEntry = None  # type: ignore
@@ -54,6 +54,8 @@ except ImportError:
     ExperimentCheckin = None  # type: ignore
     ExperimentStatusEnum = None  # type: ignore
     Insight = None  # type: ignore
+    InsightTypeEnum = None  # type: ignore
+    SeverityEnum = None  # type: ignore
     EngineeredFeatures = None  # type: ignore
 
 
@@ -250,7 +252,7 @@ async def get_sleep_analysis(
             and_(
                 AppUsageSession.user_id == user_id,
                 AppUsageSession.is_late_night == True,  # noqa: E712
-                AppUsageSession.start_time >= cutoff,
+                AppUsageSession.start_time >= datetime(cutoff.year, cutoff.month, cutoff.day, tzinfo=timezone.utc),
             )
         )
     )
@@ -325,14 +327,15 @@ async def get_spending_breakdown(
 
     # Fallback to DailyEntry daily_spend if no granular transactions
     if not txs:
+        entry_filters = [
+            DailyEntry.user_id == user_id,
+            DailyEntry.date >= cutoff_dt.date(),
+        ]
+        if category:
+            entry_filters.append(func.lower(DailyEntry.spend_category) == category.lower())
         entry_stmt = (
             select(DailyEntry)
-            .where(
-                and_(
-                    DailyEntry.user_id == user_id,
-                    DailyEntry.date >= cutoff_dt.date(),
-                )
-            )
+            .where(and_(*entry_filters))
             .order_by(DailyEntry.date.desc())
         )
         entry_res = await db.execute(entry_stmt)
@@ -566,7 +569,7 @@ async def get_active_experiments(
             "adherence_rate_pct": adherence_rate,
             "baseline_mean": exp.baseline_mean,
             "outcome_delta": exp.outcome_delta,
-            "outcome_verdict": exp.outcome_verdict,
+            "outcome_verdict": exp.outcome_verdict.value if hasattr(exp.outcome_verdict, "value") else exp.outcome_verdict,
             "adopted_as_habit": exp.adopted_as_habit,
         }
         exp_list.append(item)
@@ -601,6 +604,10 @@ async def get_anomalies_and_clusters(
             and_(
                 Insight.user_id == user_id,
                 Insight.created_at >= cutoff,
+                or_(
+                    Insight.insight_type == InsightTypeEnum.ANOMALY,
+                    Insight.severity == SeverityEnum.CRITICAL,
+                ),
             )
         )
         .order_by(desc(Insight.created_at))

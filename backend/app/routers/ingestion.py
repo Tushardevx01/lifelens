@@ -60,7 +60,7 @@ async def toggle_connector_status(
     valid_types = {t.value for t in DataConnectorType}
     if normalized_type not in valid_types:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid connector_type '{connector_type}'. Must be one of: {sorted(valid_types)}.",
         )
     return await ingestion_service.toggle_connector(
@@ -206,6 +206,11 @@ async def ingest_webhook(
     Webhook handler for direct account aggregators with HMAC-SHA256 signature verification.
     Does not require interactive user Bearer token; validates via HMAC signature and target user ID.
     """
+    if user_id and x_lifelens_user_id and user_id.strip() != x_lifelens_user_id.strip():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Target user ID mismatch between query parameter and header.",
+        )
     explicit_user_id = user_id or x_lifelens_user_id
     payload_user_id = str(payload.user_id) if payload.user_id else None
     if payload_user_id and explicit_user_id and explicit_user_id.strip() != payload_user_id:

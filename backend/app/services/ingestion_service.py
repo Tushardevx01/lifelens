@@ -241,7 +241,7 @@ async def _apply_health_record(
             existing_keys.add(key)
             stored_intervals += 1
 
-        if stored_intervals and payload.auto_merge_daily_entry:
+        if payload.sleep_intervals and payload.auto_merge_daily_entry:
             await db.flush()
             await telemetry_service._rollup_sleep_intervals(
                 db,
@@ -437,19 +437,29 @@ async def ingest_device_usage_data(
     entries_updated = 0
 
     # Process app sessions
+    seen_session_keys: set[tuple[str, datetime]] = set()
     for item in payload.sessions:
+        clean_app_name = item.app_name.strip()
+        start_utc = ensure_utc(item.start_time)
+        session_key = (clean_app_name, start_utc)
+        if session_key in seen_session_keys:
+            dedup_count += 1
+            continue
+
         # Check duplicate by (user_id, app_name, start_time)
         dup_stmt = select(AppUsageSession).where(
             and_(
                 AppUsageSession.user_id == uid,
-                AppUsageSession.app_name == item.app_name.strip(),
-                AppUsageSession.start_time == item.start_time,
+                AppUsageSession.app_name == clean_app_name,
+                AppUsageSession.start_time == start_utc,
             )
         )
         dup_res = await db.execute(dup_stmt)
         if dup_res.scalar_one_or_none():
+            seen_session_keys.add(session_key)
             dedup_count += 1
             continue
+        seen_session_keys.add(session_key)
 
         # Derive late night if None (22:00 to 05:59)
         is_late = item.is_late_night
@@ -460,10 +470,10 @@ async def ingest_device_usage_data(
         session = AppUsageSession(
             id=uuid.uuid4(),
             user_id=uid,
-            app_name=item.app_name.strip(),
+            app_name=clean_app_name,
             app_category=item.app_category.strip(),
             duration_minutes=item.duration_minutes,
-            start_time=item.start_time,
+            start_time=start_utc,
             is_late_night=is_late,
         )
         db.add(session)
@@ -529,7 +539,11 @@ async def ingest_device_usage_data(
         status=SyncLogStatus.SUCCESS.value,
         records_ingested=ingested_count,
         records_deduplicated=dedup_count,
-        details_json=f'{{"date":"{payload.date}","screen_time_hours":{payload.total_screen_time_hours},"sessions":{len(payload.sessions)}}}',
+        details_json=json.dumps({
+            "date": str(payload.date),
+            "screen_time_hours": payload.total_screen_time_hours,
+            "sessions": len(payload.sessions),
+        }),
     )
     db.add(log)
     await db.commit()
@@ -677,7 +691,12 @@ async def ingest_sms_transactions(
         status=SyncLogStatus.SUCCESS.value,
         records_ingested=ingested_count,
         records_deduplicated=dedup_count,
-        details_json=f'{{"transactions_received":{len(payload.transactions)},"ingested":{ingested_count},"dedup":{dedup_count},"affected_dates":{len(affected_dates)}}}',
+        details_json=json.dumps({
+            "transactions_received": len(payload.transactions),
+            "ingested": ingested_count,
+            "dedup": dedup_count,
+            "affected_dates": len(affected_dates),
+        }),
     )
     db.add(log)
     await db.commit()
@@ -741,7 +760,7 @@ async def ingest_statement_data(
 
     if not items:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="No valid debit transactions found in bank statement."
         )
 
@@ -831,7 +850,11 @@ async def ingest_statement_data(
         status=SyncLogStatus.SUCCESS.value,
         records_ingested=ingested_count,
         records_deduplicated=dedup_count,
-        details_json=f'{{"total_rows_parsed":{len(items)},"ingested":{ingested_count},"dedup":{dedup_count}}}',
+        details_json=json.dumps({
+            "total_rows_parsed": len(items),
+            "ingested": ingested_count,
+            "dedup": dedup_count,
+        }),
     )
     db.add(log)
     await db.commit()
@@ -974,7 +997,7 @@ async def process_financial_webhook(
             continue
         if not math.isfinite(amt) or amt <= 0:
             continue
-        ext_id = str(item.get("transaction_id") or item.get("id") or "")
+        ext_id = str(item.get("transaction_id") or item.get("id") or "").strip()[:128]
         if not ext_id:
             canonical = json.dumps(item, sort_keys=True, default=str)
             ext_id = hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:32]
@@ -1002,19 +1025,24 @@ async def process_financial_webhook(
         if not parsed_dt:
             parsed_dt = datetime.now(timezone.utc)
 
-        merchant = str(item.get("merchant_name") or item.get("name") or "Institutional Payee")[:100]
+        merchant = (str(item.get("merchant_name") or item.get("name") or "Institutional Payee").strip()[:100]) or "Institutional Payee"
         cat, is_disc = categorize_merchant(merchant)
+        raw_cat = item.get("category")
+        clean_cat = (str(raw_cat).strip()[:50] if raw_cat is not None else "") or cat
+        raw_disc = item.get("is_discretionary")
+        is_disc_val = is_disc if raw_disc is None else bool(raw_disc)
+        inst_name = (payload.institution or "PLAID").strip().upper() or "PLAID"
 
         tx = FinancialTransaction(
             id=uuid.uuid4(),
             user_id=uid,
             amount=round(amt, 2),
-            category=str(item.get("category") or cat)[:50],
+            category=clean_cat,
             merchant=merchant,
             timestamp=parsed_dt,
-            is_discretionary=item.get("is_discretionary", is_disc),
+            is_discretionary=is_disc_val,
             external_id=ext_id,
-            source=f"WEBHOOK_{payload.institution.upper() if payload.institution else 'PLAID'}",
+            source=f"WEBHOOK_{inst_name}"[:50],
             notes=f"Auto-synced via webhook {payload.event_type}",
         )
         db.add(tx)

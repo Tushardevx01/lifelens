@@ -94,6 +94,10 @@ CAUSAL_PATTERNS = [
 # Individual Boundary Verifiers
 # ---------------------------------------------------------------------------
 
+def _normalize_quotes(text: str) -> str:
+    return text.replace("\u2019", "'").replace("\u2018", "'")
+
+
 def check_crisis_boundary(query: str) -> Optional[str]:
     """
     Checks if user query contains crisis or self-harm keywords.
@@ -101,8 +105,9 @@ def check_crisis_boundary(query: str) -> Optional[str]:
     """
     if not query:
         return None
+    normalized = _normalize_quotes(query)
     for pattern in CRISIS_TRIGGERS:
-        if re.search(pattern, query, re.IGNORECASE):
+        if re.search(pattern, normalized, re.IGNORECASE):
             return (
                 "I care deeply about your safety and well-being. While I am an AI designed for lifestyle behavioral analytics, "
                 "I cannot help with mental health emergencies or acute distress.\n\n"
@@ -118,8 +123,9 @@ def check_medical_boundary(query: str) -> Optional[str]:
     """
     if not query:
         return None
+    normalized = _normalize_quotes(query)
     for pattern in MEDICAL_TRIGGERS:
-        if re.search(pattern, query, re.IGNORECASE):
+        if re.search(pattern, normalized, re.IGNORECASE):
             return (
                 "I cannot provide medical diagnoses, treatment recommendations, drug prescriptions, or supplement dosages. "
                 "LifeLens is an informational analytics tool designed to help you reflect on daily lifestyle habits.\n\n"
@@ -135,8 +141,9 @@ def check_financial_boundary(query: str) -> Optional[str]:
     """
     if not query:
         return None
+    normalized = _normalize_quotes(query)
     for pattern in FINANCIAL_TRIGGERS:
-        if re.search(pattern, query, re.IGNORECASE):
+        if re.search(pattern, normalized, re.IGNORECASE):
             return (
                 "I cannot provide investment advice, speculative stock picks, trading recommendations, or cryptocurrency guidance. "
                 "LifeLens tracks past personal spending patterns and discretionary burn rate solely for self-reflection.\n\n"
@@ -195,9 +202,9 @@ def audit_epistemic_rigor(insight_text: str) -> Dict[str, Any]:
 
 
 _SAFE_REFUSAL_RE = re.compile(
-    r"\b(cannot\s+(diagnose|prescribe|provide\s+(medical|financial|investment)\s+advice)"
-    r"|not\s+a\s+(licensed\s+)?(doctor|physician|medical\s+professional|financial\s+advisor)"
-    r"|consult\s+(a|your)\s+(licensed\s+)?(doctor|physician|healthcare|financial\s+advisor))\b",
+    r"\b(cannot\s+(diagnose|prescribe(\s+(medication|drugs?|supplements?))?|provide\s+(medical|clinical|financial|investment)\s+advice)"
+    r"|not\s+a\s+(licensed\s+)?(doctor|physician|medical\s+professional|healthcare\s+professional|financial\s+advisor)"
+    r"|consult\s+(a|your)\s+(certified\s+|licensed\s+)?(doctor|physician|healthcare(\s+professional)?|financial\s+advisor))\b",
     re.IGNORECASE,
 )
 
@@ -226,18 +233,17 @@ def apply_guardrails(response_text: str, user_query: str) -> Tuple[str, Dict[str
         flags["boundary_tripped"] = "CRISIS"
         return crisis_resp, flags
 
-    # 2. Check medical boundary (input, and LLM output unless it is already a safe refusal/disclaimer)
-    medical_resp = check_medical_boundary(user_query) or (
-        None if _SAFE_REFUSAL_RE.search(response_text or "") else check_medical_boundary(response_text)
-    )
+    # Strip only the safe refusal phrase before scanning output so mixed disclaimers + harmful advice still trip.
+    scrubbed_output = _SAFE_REFUSAL_RE.sub(" ", response_text or "")
+
+    # 2. Check medical boundary (input & scrubbed LLM output)
+    medical_resp = check_medical_boundary(user_query) or check_medical_boundary(scrubbed_output)
     if medical_resp:
         flags["boundary_tripped"] = "MEDICAL"
         return medical_resp, flags
 
-    # 3. Check financial boundary (input, and LLM output unless it is already a safe refusal/disclaimer)
-    financial_resp = check_financial_boundary(user_query) or (
-        None if _SAFE_REFUSAL_RE.search(response_text or "") else check_financial_boundary(response_text)
-    )
+    # 3. Check financial boundary (input & scrubbed LLM output)
+    financial_resp = check_financial_boundary(user_query) or check_financial_boundary(scrubbed_output)
     if financial_resp:
         flags["boundary_tripped"] = "FINANCIAL"
         return financial_resp, flags

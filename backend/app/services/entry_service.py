@@ -40,7 +40,7 @@ async def create_entry(
             bedtime = datetime.strptime(data.sleep_bedtime, "%H:%M").time()
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="sleep_bedtime must be in HH:MM format"
             )
 
@@ -129,7 +129,7 @@ async def update_entry(
             ).time()
         except ValueError:
             raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="sleep_bedtime must be in HH:MM format"
             )
 
@@ -142,7 +142,7 @@ async def update_entry(
         and entry.social_media_hours > entry.screen_time_hours
     ):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="social_media_hours cannot exceed screen_time_hours",
         )
 
@@ -174,7 +174,7 @@ async def import_csv(
         df = pd.read_csv(io.BytesIO(content))
     except Exception as e:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Failed to parse CSV: {str(e)}"
         )
 
@@ -185,7 +185,7 @@ async def import_csv(
     missing = [c for c in required_cols if c not in df.columns]
     if missing:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Missing required columns: {missing}"
         )
 

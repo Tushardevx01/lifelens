@@ -15,6 +15,7 @@ Design principles:
 from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
+import math
 from typing import Optional
 
 
@@ -46,9 +47,17 @@ class InsightResult:
 
 
 def _v(data: dict, key: str, default=None):
-    """Safe getter with None-coercion for missing / null values."""
+    """Safe getter with None- and NaN-coercion for missing / null values."""
     val = data.get(key)
-    return default if val is None else val
+    if val is None:
+        return default
+    if not isinstance(val, (str, bytes, bool)):
+        try:
+            if math.isnan(float(val)):
+                return default
+        except (TypeError, ValueError, OverflowError):
+            pass
+    return val
 
 
 # ---------------------------------------------------------------------------

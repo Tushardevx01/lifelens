@@ -36,7 +36,7 @@ def _parse_uuid(value: str, label: str = "ID") -> uuid.UUID:
         return uuid.UUID(str(value))
     except (ValueError, AttributeError):
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid {label} format.",
         )
 
@@ -575,15 +575,17 @@ async def complete_experiment(
         await evaluate_experiment(db, user_id, experiment_id)
         await db.refresh(exp)
 
+    already_adopted = bool(exp.adopted_as_habit)
     exp.status = ExperimentStatusEnum.COMPLETED
     if data.user_rating is not None:
         exp.user_rating = data.user_rating
     if data.user_reflection is not None:
         exp.user_reflection = data.user_reflection.strip()
-    exp.adopted_as_habit = bool(data.adopt_as_habit)
-
-    # Phase 2 -> Phase 1 Bridge: Automatically instantiate a permanent Habit!
     if data.adopt_as_habit:
+        exp.adopted_as_habit = True
+
+    # Phase 2 -> Phase 1 Bridge: Automatically instantiate a permanent Habit once!
+    if data.adopt_as_habit and not already_adopted:
         habit = Habit(
             user_id=exp.user_id,
             name=exp.intervention_rule[:100],

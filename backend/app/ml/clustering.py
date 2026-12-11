@@ -158,10 +158,13 @@ def predict_cluster(df_row: pd.DataFrame, user_id: str) -> tuple[int, str]:
         label_map = json.load(f)
 
     X = df_row[CLUSTERING_FEATURES]
+    if X.isna().any(axis=None):
+        return -1, "Unknown"
     cluster_id   = int(pipe.predict(X)[0])
     cluster_name = label_map.get(str(cluster_id), "Unknown")
     return cluster_id, cluster_name
 
 
 def model_exists(user_id: str) -> bool:
-    return ensure_local_model(MODELS_DIR / f"kmeans_{user_id}.joblib", user_id=user_id)
+    safe_uid = _safe_user_segment(user_id)
+    return ensure_local_model(_safe_model_dest(f"kmeans_{safe_uid}.joblib"), user_id=safe_uid)

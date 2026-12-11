@@ -11,10 +11,13 @@ in ml_tasks.py.
 from __future__ import annotations
 
 import logging
+import math
 from datetime import date
 from typing import Optional
 
 import pandas as pd
+
+from app.ml.base import _safe_model_dest, _safe_user_segment
 
 from app.ml.clustering import (
     train_clustering_pipeline, predict_cluster,
@@ -192,25 +195,25 @@ def run_pipeline(
     try:
         row = today_row.iloc[0]
         insight_data = {
-            'sleep_hours':           float(row.get('sleep_hours', 0)),
-            'sleep_score':           float(row.get('sleep_score', 0)),
-            'sleep_7d_avg':          float(row.get('sleep_hours_7d_avg', row.get('sleep_hours', 8))),
-            'sleep_7d_std':          float(row.get('sleep_hours_7d_std', 0)),
-            'screen_time_hours':     float(row.get('screen_time_hours', 0)),
-            'social_media_hours':    row.get('social_media_hours'),
-            'steps':                 int(row.get('steps', 0)),
-            'steps_7d_avg':          float(row.get('steps_7d_avg', 8000)),
-            'deep_work_hours':       float(row.get('deep_work_hours', 0)),
-            'productivity_score':    float(row.get('productivity_score', 0)),
-            'productivity_7d_avg':   float(row.get('productivity_7d_avg', 50)),
-            'productivity_score_lag1': row.get('productivity_score_lag1'),
-            'spend_ratio':           float(row.get('spend_ratio', 1.0)),
-            'daily_spend':           float(row.get('daily_spend', 0)),
-            'mood_score':            row.get('mood_score'),
-            'mood_score_lag1':       row.get('mood_score_lag1'),
-            'energy_level':          row.get('energy_level'),
-            'distraction_level':     float(row.get('distraction_level', 0)),
-            'distraction_7d_avg':    float(row.get('distraction_7d_avg', 0)),
+            'sleep_hours':           _finite_or(row.get('sleep_hours'), 0.0),
+            'sleep_score':           _finite_or(row.get('sleep_score'), 0.0),
+            'sleep_7d_avg':          _finite_or(row.get('sleep_hours_7d_avg'), _finite_or(row.get('sleep_hours'), 8.0)),
+            'sleep_7d_std':          _finite_or(row.get('sleep_hours_7d_std'), 0.0),
+            'screen_time_hours':     _finite_or(row.get('screen_time_hours'), 0.0),
+            'social_media_hours':    _finite_opt(row.get('social_media_hours')),
+            'steps':                 _finite_or(row.get('steps'), 0, cast=int),
+            'steps_7d_avg':          _finite_or(row.get('steps_7d_avg'), 8000.0),
+            'deep_work_hours':       _finite_or(row.get('deep_work_hours'), 0.0),
+            'productivity_score':    _finite_or(row.get('productivity_score'), 0.0),
+            'productivity_7d_avg':   _finite_or(row.get('productivity_7d_avg'), 50.0),
+            'productivity_score_lag1': _finite_opt(row.get('productivity_score_lag1')),
+            'spend_ratio':           _finite_or(row.get('spend_ratio'), 1.0),
+            'daily_spend':           _finite_or(row.get('daily_spend'), 0.0),
+            'mood_score':            _finite_opt(row.get('mood_score')),
+            'mood_score_lag1':       _finite_opt(row.get('mood_score_lag1')),
+            'energy_level':          _finite_opt(row.get('energy_level')),
+            'distraction_level':     _finite_or(row.get('distraction_level'), 0.0),
+            'distraction_7d_avg':    _finite_or(row.get('distraction_7d_avg'), 0.0),
             'is_anomaly':            result.is_anomaly,
             'anomaly_score':         result.anomaly_score or 0,
             'primary_anomaly_feature': result.primary_anomaly_feature,
@@ -231,18 +234,44 @@ def run_pipeline(
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
 
+
+def _finite_or(val, default, cast=float):
+    if val is None or pd.isna(val):
+        return default
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return cast(num)
+
+
+def _finite_opt(val) -> Optional[float]:
+    if val is None or pd.isna(val):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _should_retrain(user_id: str, model_type: str) -> bool:
     """Return True if model doesn't exist or is older than RETRAIN_INTERVAL_DAYS."""
     from datetime import datetime, timezone
-    from app.ml.base import MODELS_DIR
 
+    safe_uid = _safe_user_segment(user_id)
     model_file_map = {
-        'kmeans':           MODELS_DIR / f'kmeans_{user_id}.joblib',
-        'rf_regressor':     MODELS_DIR / f'rf_{user_id}.joblib',
-        'isolation_forest': MODELS_DIR / f'isolation_forest_{user_id}.joblib',
+        'kmeans':           f'kmeans_{safe_uid}.joblib',
+        'rf_regressor':     f'rf_{safe_uid}.joblib',
+        'isolation_forest': f'isolation_forest_{safe_uid}.joblib',
     }
-    path = model_file_map.get(model_type)
-    if path is None or not path.exists():
+    filename = model_file_map.get(model_type)
+    if filename is None:
+        return True
+    path = _safe_model_dest(filename)
+    if not path.exists():
         return True
     age = datetime.now(timezone.utc).timestamp() - path.stat().st_mtime
     return age > RETRAIN_INTERVAL_DAYS * 86400

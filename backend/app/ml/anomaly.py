@@ -18,6 +18,7 @@ from app.ml.base import (
     save_model_artifact,
 )
 
+import math
 import pandas as pd
 from sklearn.ensemble import IsolationForest
 from sklearn.preprocessing import StandardScaler
@@ -99,7 +100,9 @@ def detect_anomaly(
     model = safe_joblib_load(model_path)
     scaler = safe_joblib_load(scaler_path)
 
-    X        = df_row[ANOMALY_FEATURES]
+    X = df_row[ANOMALY_FEATURES]
+    if X.isna().any(axis=None):
+        return {'anomaly_score': 0.0, 'is_anomaly': False, 'feature_deviations': {}}
     X_scaled = scaler.transform(X)
 
     raw_score     = float(model.decision_function(X_scaled)[0])
@@ -116,7 +119,11 @@ def detect_anomaly(
         for feat in ANOMALY_FEATURES:
             val  = float(df_row[feat].values[0])
             mean = float(history_stats.loc['mean', feat])
-            std  = float(history_stats.loc['std', feat]) or 0.001
+            std  = float(history_stats.loc['std', feat])
+            if not math.isfinite(val) or not math.isfinite(mean):
+                continue
+            if not math.isfinite(std) or std == 0.0:
+                std = 0.001
             z    = abs((val - mean) / std)
 
             if z > 2.0:
@@ -141,4 +148,5 @@ def detect_anomaly(
 
 
 def model_exists(user_id: str) -> bool:
-    return ensure_local_model(MODELS_DIR / f"isolation_forest_{user_id}.joblib", user_id=user_id)
+    safe_uid = _safe_user_segment(user_id)
+    return ensure_local_model(_safe_model_dest(f"isolation_forest_{safe_uid}.joblib"), user_id=safe_uid)

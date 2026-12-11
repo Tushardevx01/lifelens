@@ -202,6 +202,12 @@ async def get_transaction_summary(
     start_date: Optional[date] = None,
     end_date: Optional[date] = None,
 ) -> TransactionSummaryResponse:
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="start_date cannot be after end_date.",
+        )
+
     uid = _to_uuid(user_id)
     filters = [FinancialTransaction.user_id == uid]
 
@@ -244,12 +250,6 @@ async def get_transaction_summary(
     top_merchants = sorted(
         merchant_map.values(), key=lambda x: x["total_spend"], reverse=True
     )[:10]
-
-    if start_date and end_date and start_date > end_date:
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
-            detail="start_date cannot be after end_date.",
-        )
 
     import calendar
     today = datetime.now(timezone.utc).date()
@@ -600,7 +600,7 @@ async def _rollup_focus_sessions(db: AsyncSession, uid: uuid.UUID, target_date: 
     res = await db.execute(stmt)
     sessions = list(res.scalars().all())
     total_focus_mins = sum(s.duration_minutes for s in sessions)
-    deep_work_hrs = round(total_focus_mins / 60.0, 2)
+    deep_work_hrs = min(24.0, round(total_focus_mins / 60.0, 2))
 
     de_stmt = select(DailyEntry).where(
         and_(DailyEntry.user_id == uid, DailyEntry.date == target_date)
@@ -947,7 +947,21 @@ async def log_habit(
             notes=data.notes.strip() if data.notes else None,
         )
         db.add(new_log)
-        await db.commit()
+        try:
+            await db.commit()
+        except IntegrityError:
+            await db.rollback()
+            retry_res = await db.execute(log_stmt)
+            existing_log = retry_res.scalar_one_or_none()
+            if existing_log is None:
+                raise
+            existing_log.completed = data.completed
+            existing_log.value = round(data.value, 2)
+            if data.notes is not None:
+                existing_log.notes = data.notes.strip() if data.notes else None
+            await db.commit()
+            await db.refresh(existing_log)
+            return existing_log
         await db.refresh(new_log)
         return new_log
 
@@ -1003,7 +1017,7 @@ async def _rollup_sleep_intervals(
     rem_mins = sum(i.duration_minutes for i in intervals if i.stage.upper() == "REM")
     awake_count = sum(1 for i in intervals if i.stage.upper() == "AWAKE")
 
-    total_sleep_hrs = round(asleep_mins / 60.0, 2)
+    total_sleep_hrs = min(24.0, round(asleep_mins / 60.0, 2))
     deep_ratio = deep_mins / max(1, asleep_mins)
     rem_ratio = rem_mins / max(1, asleep_mins)
 
@@ -1475,7 +1489,7 @@ async def get_workout_consistency(
     w_res = await db.execute(w_stmt)
     workouts = list(w_res.scalars().all())
 
-    w_7d = [w for w in workouts if w.start_time.date() >= start_7d]
+    w_7d = [w for w in workouts if utc_date(w.start_time) >= start_7d]
     total_workouts_7d = len(w_7d)
     total_active_mins_7d = sum(w.duration_minutes for w in w_7d)
 
@@ -1484,12 +1498,12 @@ async def get_workout_consistency(
     best_streak = 0
     running_streak = 0
 
-    today_active = (entry_map.get(today) and (entry_map[today].active_minutes or 0) >= 20) or any(w.start_time.date() == today for w in workouts)
+    today_active = (entry_map.get(today) and (entry_map[today].active_minutes or 0) >= 20) or any(utc_date(w.start_time) == today for w in workouts)
     check_date = today if today_active else (today - timedelta(days=1))
 
     for i in range(30):
         d = check_date - timedelta(days=i)
-        had_workout = (entry_map.get(d) and (entry_map[d].active_minutes or 0) >= 20) or any(w.start_time.date() == d for w in workouts)
+        had_workout = (entry_map.get(d) and (entry_map[d].active_minutes or 0) >= 20) or any(utc_date(w.start_time) == d for w in workouts)
         if had_workout:
             current_streak += 1
         else:
@@ -1497,7 +1511,7 @@ async def get_workout_consistency(
 
     all_dates = [start_30d + timedelta(days=i) for i in range(30)]
     for d in all_dates:
-        had_workout = (entry_map.get(d) and (entry_map[d].active_minutes or 0) >= 20) or any(w.start_time.date() == d for w in workouts)
+        had_workout = (entry_map.get(d) and (entry_map[d].active_minutes or 0) >= 20) or any(utc_date(w.start_time) == d for w in workouts)
         if had_workout:
             running_streak += 1
             if running_streak > best_streak:
@@ -1507,7 +1521,7 @@ async def get_workout_consistency(
 
     best_streak = max(best_streak, current_streak)
 
-    workout_days_7d = len({w.start_time.date() for w in w_7d} | {e.date for e in entries if e.date >= start_7d and (e.active_minutes or 0) >= 20})
+    workout_days_7d = len({utc_date(w.start_time) for w in w_7d} | {e.date for e in entries if e.date >= start_7d and (e.active_minutes or 0) >= 20})
     if 3 <= workout_days_7d <= 6:
         rest_day_adherence = 100.0
     elif workout_days_7d == 7:

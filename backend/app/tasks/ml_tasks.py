@@ -28,7 +28,7 @@ from app.models.insight import Insight, InsightTypeEnum, SeverityEnum
 from app.models.ml_model_metadata import MLModelMetadata
 from app.ml.feature_engineering import engineer_features, validate_min_data
 from app.ml.life_score import compute_life_score
-from app.ml.base import MODELS_DIR
+from app.ml.base import _safe_model_dest, _safe_user_segment
 from app.ml.clustering import (
     train_clustering_pipeline, predict_cluster,
     model_exists as cluster_model_exists,
@@ -206,27 +206,31 @@ async def run_pipeline_with_session(
     step_goal = int(user_goals_row[1]) if user_goals_row and user_goals_row[1] else 8000
     monthly_budget = float(user_goals_row[2]) if user_goals_row and user_goals_row[2] else 35000.0
 
+    def _num_or(val, default):
+        v = _opt_num(val)
+        return default if v is None else v
+
     # ── Build insight engine input dict ──────────────────────────────
     insight_data = {
-        'sleep_hours': float(row.get('sleep_hours', 0)),
-        'sleep_score': float(row.get('sleep_score', 0)),
-        'sleep_7d_avg': float(row.get('sleep_hours_7d_avg', row.get('sleep_hours', sleep_target_hours))),
-        'sleep_7d_std': float(row.get('sleep_hours_7d_std', 0)),
-        'screen_time_hours': float(row.get('screen_time_hours', 0)),
+        'sleep_hours': _num_or(row.get('sleep_hours'), 0.0),
+        'sleep_score': _num_or(row.get('sleep_score'), 0.0),
+        'sleep_7d_avg': _num_or(row.get('sleep_hours_7d_avg'), _num_or(row.get('sleep_hours'), sleep_target_hours)),
+        'sleep_7d_std': _num_or(row.get('sleep_hours_7d_std'), 0.0),
+        'screen_time_hours': _num_or(row.get('screen_time_hours'), 0.0),
         'social_media_hours': _opt_num(row.get('social_media_hours')),
-        'steps': int(row.get('steps', 0)),
-        'steps_7d_avg': float(row.get('steps_7d_avg', step_goal)),
-        'deep_work_hours': float(row.get('deep_work_hours', 0)),
-        'productivity_score': float(row.get('productivity_score', 0)),
-        'productivity_7d_avg': float(row.get('productivity_7d_avg', 50)),
+        'steps': int(_num_or(row.get('steps'), 0)),
+        'steps_7d_avg': _num_or(row.get('steps_7d_avg'), float(step_goal)),
+        'deep_work_hours': _num_or(row.get('deep_work_hours'), 0.0),
+        'productivity_score': _num_or(row.get('productivity_score'), 0.0),
+        'productivity_7d_avg': _num_or(row.get('productivity_7d_avg'), 50.0),
         'productivity_score_lag1': _opt_num(row.get('productivity_score_lag1')),
-        'spend_ratio': float(row.get('spend_ratio', 1.0)),
-        'daily_spend': float(row.get('daily_spend', 0)),
+        'spend_ratio': _num_or(row.get('spend_ratio'), 1.0),
+        'daily_spend': _num_or(row.get('daily_spend'), 0.0),
         'mood_score': _opt_num(row.get('mood_score')),
         'mood_score_lag1': _opt_num(row.get('mood_score_lag1')),
         'energy_level': _opt_num(row.get('energy_level')),
-        'distraction_level': float(row.get('distraction_level', 0)),
-        'distraction_7d_avg': float(row.get('distraction_7d_avg', 0)),
+        'distraction_level': _num_or(row.get('distraction_level'), 0.0),
+        'distraction_7d_avg': _num_or(row.get('distraction_7d_avg'), 0.0),
         'is_anomaly': feat_obj.is_anomaly or False,
         'anomaly_score': feat_obj.anomaly_score or 0,
         'primary_anomaly_feature': feat_obj.primary_anomaly_feature,
@@ -350,13 +354,17 @@ def _should_retrain(user_id: str, model_type: str) -> bool:
     """
     from datetime import datetime, timezone
 
+    safe_uid = _safe_user_segment(user_id)
     model_file_map = {
-        'kmeans':           MODELS_DIR / f'kmeans_{user_id}.joblib',
-        'rf_regressor':     MODELS_DIR / f'rf_{user_id}.joblib',
-        'isolation_forest': MODELS_DIR / f'isolation_forest_{user_id}.joblib',
+        'kmeans':           f'kmeans_{safe_uid}.joblib',
+        'rf_regressor':     f'rf_{safe_uid}.joblib',
+        'isolation_forest': f'isolation_forest_{safe_uid}.joblib',
     }
-    model_path = model_file_map.get(model_type)
-    if model_path is None or not model_path.exists():
+    filename = model_file_map.get(model_type)
+    if filename is None:
+        return True
+    model_path = _safe_model_dest(filename)
+    if not model_path.exists():
         return True
 
     age = datetime.now(timezone.utc).timestamp() - model_path.stat().st_mtime

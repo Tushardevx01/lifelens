@@ -144,8 +144,11 @@ def test_regression_trains_and_predicts():
     uid = str(uuid.uuid4())
 
     with tempfile.TemporaryDirectory() as tmp:
+        import app.ml.base as base_mod
         import app.ml.regression as rf_mod
+        base_orig = base_mod.MODELS_DIR
         orig = rf_mod.MODELS_DIR
+        base_mod.MODELS_DIR = Path(tmp)
         rf_mod.MODELS_DIR = Path(tmp)
         try:
             metrics = train_regression_pipeline(df, uid)
@@ -157,6 +160,7 @@ def test_regression_trains_and_predicts():
             if pred.get('predicted_productivity') is not None:
                 assert 0 <= pred['predicted_productivity'] <= 100
         finally:
+            base_mod.MODELS_DIR = base_orig
             rf_mod.MODELS_DIR = orig
 
 
@@ -169,8 +173,11 @@ def test_anomaly_trains_and_scores():
     uid = str(uuid.uuid4())
 
     with tempfile.TemporaryDirectory() as tmp:
+        import app.ml.base as base_mod
         import app.ml.anomaly as anom_mod
+        base_orig = base_mod.MODELS_DIR
         orig = anom_mod.MODELS_DIR
+        base_mod.MODELS_DIR = Path(tmp)
         anom_mod.MODELS_DIR = Path(tmp)
         try:
             metrics = train_anomaly_detector(df, uid)
@@ -181,6 +188,7 @@ def test_anomaly_trains_and_scores():
             assert 0 <= result['anomaly_score'] <= 1
             assert isinstance(result['is_anomaly'], bool)
         finally:
+            base_mod.MODELS_DIR = base_orig
             anom_mod.MODELS_DIR = orig
 
 

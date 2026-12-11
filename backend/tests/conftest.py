@@ -23,11 +23,75 @@ from sqlalchemy.pool import StaticPool
 from app.config import get_settings
 get_settings.cache_clear()
 
+from app.cache.redis_client import close_redis_client, get_redis_client
 from app.main import app, _ip_rate_limits
 from app.database import Base, get_db
 from app.models.user import User
+from app.routers.auth import reset_token_store
+from app.services.auth_service import verify_token_store
+from app.services.ingestion_service import _mem_webhook_nonces
 from app.utils.login_lockout import login_lockout
-from app.utils.security import hash_password, create_access_token
+from app.utils.security import hash_password, create_access_token, _mem_revoked_refresh
+
+_REDIS_TEST_KEY_PREFIXES = (
+    "rl:",
+    "login_fail:",
+    "login_lock:",
+    "pwd_reset:",
+    "email_verify:",
+    "revoked_refresh:",
+    "webhook_replay:",
+    "user_sess:",
+    "dashboard:",
+    "life_score_history:",
+    "prediction:",
+    "clusters:",
+    "correlations:",
+    "risk_forecasts:",
+    "briefing_morning:",
+    "briefing_weekly:",
+    "dynamic_correlations:",
+)
+
+
+async def _clear_redis_test_state() -> None:
+    client = await get_redis_client()
+    if client is None:
+        return
+    try:
+        batch: list[str] = []
+        async for key in client.scan_iter(match="*", count=200):
+            if isinstance(key, str) and key.startswith(_REDIS_TEST_KEY_PREFIXES):
+                batch.append(key)
+                if len(batch) >= 200:
+                    await client.delete(*batch)
+                    batch.clear()
+        if batch:
+            await client.delete(*batch)
+    except Exception:
+        pass
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def _isolate_shared_runtime_state():
+    _ip_rate_limits.clear()
+    login_lockout.clear_memory()
+    reset_token_store.clear_memory()
+    verify_token_store.clear_memory()
+    _mem_revoked_refresh.clear()
+    _mem_webhook_nonces.clear()
+    await _clear_redis_test_state()
+    try:
+        yield
+    finally:
+        _ip_rate_limits.clear()
+        login_lockout.clear_memory()
+        reset_token_store.clear_memory()
+        verify_token_store.clear_memory()
+        _mem_revoked_refresh.clear()
+        _mem_webhook_nonces.clear()
+        await _clear_redis_test_state()
+        await close_redis_client()
 
 
 # ── In-memory SQLite engine shared per test session ────────────────────────
@@ -67,12 +131,14 @@ async def client(db: AsyncSession) -> AsyncGenerator[AsyncClient, None]:
 
     _ip_rate_limits.clear()
     login_lockout.clear_memory()
+    await _clear_redis_test_state()
     app.dependency_overrides[get_db] = _override_db
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
     app.dependency_overrides.clear()
     _ip_rate_limits.clear()
     login_lockout.clear_memory()
+    await _clear_redis_test_state()
 
 
 TEST_PASSWORD_HASH = hash_password("TestPass1!")

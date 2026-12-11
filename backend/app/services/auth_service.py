@@ -71,7 +71,7 @@ async def register_user(db: AsyncSession, data: UserRegister) -> TokenResponse:
     user = User(
         email=normalized_email,
         password_hash=await hash_password_async(data.password),
-        full_name=data.full_name,
+        full_name=(data.full_name.strip() or None) if data.full_name is not None else None,
         timezone=(data.timezone.strip() if data.timezone else "UTC"),
         monthly_budget=(round(float(data.monthly_budget), 2) if data.monthly_budget is not None else 35000.0),
         currency=(data.currency.strip().upper() if data.currency else "INR"),
@@ -257,7 +257,7 @@ async def change_password(
         validate_password_policy(new_password)
     except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=str(exc),
         )
 
@@ -372,6 +372,7 @@ async def update_user_settings(
                 await db.commit()
         except Exception as exc:
             await db.rollback()
+            await db.refresh(user)
             logger.warning("Failed to refresh insights after goal update for user_id=%s: %s", user.id, exc)
 
     await invalidate_user_cache(str(user.id))

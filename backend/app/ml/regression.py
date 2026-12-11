@@ -157,4 +157,5 @@ def predict_tomorrow(today_features: pd.DataFrame, user_id: str) -> dict:
 
 
 def model_exists(user_id: str) -> bool:
-    return ensure_local_model(MODELS_DIR / f"rf_{user_id}.joblib", user_id=user_id)
+    safe_uid = _safe_user_segment(user_id)
+    return ensure_local_model(_safe_model_dest(f"rf_{safe_uid}.joblib"), user_id=safe_uid)

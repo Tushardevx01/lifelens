@@ -168,10 +168,13 @@ def generate_synthesized_wav(duration_seconds: float = 1.0, sample_rate: int = 1
         val = math.sin(2.0 * math.pi * frequency * t)
 
         # Apply amplitude envelope
-        if i < fade_len:
-            amp = float(i) / fade_len
-        elif i > num_samples - fade_len:
-            amp = float(num_samples - i) / fade_len
+        if fade_len > 0:
+            if i < fade_len:
+                amp = float(i) / fade_len
+            elif i > num_samples - fade_len:
+                amp = float(num_samples - i) / fade_len
+            else:
+                amp = 1.0
         else:
             amp = 1.0
 

@@ -217,8 +217,8 @@ async def get_current_user(
         if payload.get("type") != "access":
             raise credentials_exception
         user_id: str | None = payload.get("sub")
-        token_ver: int = payload.get("ver", 0)
-        if user_id is None:
+        token_ver = payload.get("ver", 0)
+        if user_id is None or isinstance(token_ver, bool) or not isinstance(token_ver, int):
             raise credentials_exception
     except JWTError:
         raise credentials_exception

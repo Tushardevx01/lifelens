@@ -145,14 +145,17 @@ def compute_welch_ttest(
     Computes two-sample Welch's t-test (unequal variances).
     Returns (t_stat, p_value).
     """
-    b_stats = compute_distribution_stats(baseline_values)
-    t_stats = compute_distribution_stats(treatment_values)
-
-    n1, m1, s1_sq = b_stats["n"], b_stats["mean"], b_stats["variance"]
-    n2, m2, s2_sq = t_stats["n"], t_stats["mean"], t_stats["variance"]
+    clean_b = [float(v) for v in baseline_values if v is not None and math.isfinite(float(v))]
+    clean_t = [float(v) for v in treatment_values if v is not None and math.isfinite(float(v))]
+    n1, n2 = len(clean_b), len(clean_t)
 
     if n1 < 2 or n2 < 2:
         return 0.0, 1.0
+
+    m1 = sum(clean_b) / n1
+    m2 = sum(clean_t) / n2
+    s1_sq = sum((x - m1) ** 2 for x in clean_b) / (n1 - 1)
+    s2_sq = sum((x - m2) ** 2 for x in clean_t) / (n2 - 1)
 
     if s1_sq == 0.0 and s2_sq == 0.0:
         return (0.0, 1.0) if m1 == m2 else (5.0 if m2 > m1 else -5.0, 0.01)
@@ -160,11 +163,9 @@ def compute_welch_ttest(
     # Try scipy if available
     try:
         from scipy import stats
-        clean_t = [float(v) for v in treatment_values if v is not None and math.isfinite(float(v))]
-        clean_b = [float(v) for v in baseline_values if v is not None and math.isfinite(float(v))]
         res = stats.ttest_ind(clean_t, clean_b, equal_var=False)
-        t_val = float(res.statistic) if not math.isnan(res.statistic) else 0.0
-        p_val = float(res.pvalue) if not math.isnan(res.pvalue) else 1.0
+        t_val = float(res.statistic) if math.isfinite(float(res.statistic)) else 0.0
+        p_val = float(res.pvalue) if math.isfinite(float(res.pvalue)) else 1.0
         return round(t_val, 3), round(p_val, 4)
     except Exception:
         pass

@@ -131,8 +131,9 @@ class GeminiService:
         # Include prior conversation history if available (role: user or model)
         if conversation_history:
             for msg in conversation_history[-8:]:  # keep last 8 turns for context window
-                role = "user" if msg.get("role") == "user" else "model"
-                content_text = msg.get("content", "").strip()
+                raw_role = (msg.get("role") or msg.get("sender") or "").strip().lower()
+                role = "user" if raw_role == "user" else "model"
+                content_text = (msg.get("content") or "").strip()
                 if content_text:
                     contents.append({
                         "role": role,

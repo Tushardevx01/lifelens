@@ -173,6 +173,12 @@ async def chat_stream_endpoint(
             yield f"event: done\ndata: {json.dumps({'id': str(result['id']), 'session_id': str(result['session_id'])})}\n\n"
         except Exception:
             logging.getLogger("lifelens.assistant").exception("SSE chat stream failed for user_id=%s", user_id)
+            if not task.done():
+                task.cancel()
+                try:
+                    await task
+                except (asyncio.CancelledError, Exception):
+                    pass
             try:
                 await db.rollback()
             except Exception:

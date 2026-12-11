@@ -113,6 +113,16 @@ async def get_dashboard(
         for f in reversed(recent_features[:30])
     ]
 
+    # ── Data maturity tier ──────────────────────────────────────────────────
+    try:
+        maturity = get_data_maturity(days_tracked)
+        data_maturity_val    = maturity.value
+        data_maturity_label  = maturity.label
+        days_until_next_tier = maturity.days_needed_for_next
+    except Exception:
+        data_maturity_val = data_maturity_label = None
+        days_until_next_tier = None
+
     # ── Generate structured daily summary (What/Why/Action) ──────────────────
     daily_summary_obj = None
     if today_features:
@@ -147,25 +157,26 @@ async def get_dashboard(
 
             # Reconstruct insight_data for summary generation
             insight_data_for_summary = {
-                'sleep_score':        float(today_features.sleep_score or 0),
+                'sleep_score':        float(today_features.sleep_score) if today_features.sleep_score is not None else 0.0,
+                'sleep_hours':        float(ref_entry[1]) if ref_entry and ref_entry[1] is not None else 0.0,
                 'sleep_7d_avg':       sleep_hrs_avg,
                 'sleep_7d_std':       sleep_hrs_std,
                 'screen_time_hours':  float(ref_entry[2]) if ref_entry and ref_entry[2] is not None else 0.0,
                 'deep_work_hours':    float(ref_entry[3]) if ref_entry and ref_entry[3] is not None else 0.0,
                 'mood_score':         float(ref_entry[4]) if ref_entry and ref_entry[4] is not None else 5.0,
                 'steps':              int(ref_entry[5]) if ref_entry and ref_entry[5] is not None else 0,
-                'steps_7d_avg':       float(today_features.steps_7d_avg or 8000),
-                'productivity_score': float(today_features.productivity_score or 0),
-                'productivity_7d_avg':float(today_features.productivity_7d_avg or 50),
-                'spend_ratio':        float(today_features.spend_ratio or 1.0),
+                'steps_7d_avg':       float(today_features.steps_7d_avg) if today_features.steps_7d_avg is not None else 8000.0,
+                'productivity_score': float(today_features.productivity_score) if today_features.productivity_score is not None else 0.0,
+                'productivity_7d_avg':float(today_features.productivity_7d_avg) if today_features.productivity_7d_avg is not None else 50.0,
+                'spend_ratio':        float(today_features.spend_ratio) if today_features.spend_ratio is not None else 1.0,
                 'mood_score_lag1':    today_features.mood_score_lag1,
-                'distraction_level':  float(today_features.distraction_level or 0),
-                'distraction_7d_avg': float(today_features.distraction_7d_avg or 0),
+                'distraction_level':  float(today_features.distraction_level) if today_features.distraction_level is not None else 0.0,
+                'distraction_7d_avg': float(today_features.distraction_7d_avg) if today_features.distraction_7d_avg is not None else 0.0,
                 'is_anomaly':         bool(today_features.is_anomaly),
-                'anomaly_score':      float(today_features.anomaly_score or 0),
+                'anomaly_score':      float(today_features.anomaly_score) if today_features.anomaly_score is not None else 0.0,
                 'primary_anomaly_feature': today_features.primary_anomaly_feature,
                 'days_tracked':       days_tracked,
-                'data_maturity':      'rule_based',
+                'data_maturity':      data_maturity_val or 'rule_based',
             }
             from app.ml.insight_engine import InsightResult
             from app.ml.insight_engine import Severity, InsightType
@@ -191,16 +202,6 @@ async def get_dashboard(
         except Exception as e:
             import logging
             logging.getLogger(__name__).warning(f"Daily summary generation failed: {e}")
-
-    # ── Data maturity tier ──────────────────────────────────────────────────
-    try:
-        maturity = get_data_maturity(days_tracked)
-        data_maturity_val    = maturity.value
-        data_maturity_label  = maturity.label
-        days_until_next_tier = maturity.days_needed_for_next
-    except Exception:
-        data_maturity_val = data_maturity_label = None
-        days_until_next_tier = None
 
     # Domain scores are 0–100. The stored life_score_* fields are weighted point
     # contributions, so return the underlying normalized domain scores instead.
@@ -420,8 +421,8 @@ async def get_prediction(
     response = PredictionResponse(
         predicted_productivity=features.predicted_productivity,
         confidence_interval={
-            "lower": features.pred_confidence_lower or 0,
-            "upper": features.pred_confidence_upper or 100,
+            "lower": features.pred_confidence_lower if features.pred_confidence_lower is not None else 0,
+            "upper": features.pred_confidence_upper if features.pred_confidence_upper is not None else 100,
         },
         key_driver=key_driver,
         key_driver_importance_pct=key_driver_pct,

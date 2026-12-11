@@ -582,6 +582,7 @@ def generate_composite_risk_forecast(
     discretionary_by_category: Optional[Dict[str, float]] = None,
     as_of_date: Optional[date] = None,
     currency: str = "INR",
+    recent_dates: Optional[List[date]] = None,
 ) -> CompositeRiskForecast:
     """
     Consolidates all predictive risk heads into a unified composite forecast.
@@ -610,6 +611,7 @@ def generate_composite_risk_forecast(
 
     circadian_f = detect_circadian_drift(
         bedtimes=recent_bedtimes,
+        entry_dates=recent_dates,
     )
 
     # Composite risk index (0 to 100, where 100 is maximum risk)

@@ -50,39 +50,40 @@ _RATE_LIMIT_LUA = (
 async def _check_rate_limit(client_ip: str, path: str) -> bool:
     """Returns True if request is allowed, False if rate-limited."""
     now = time.monotonic()
+    norm_path = path.rstrip("/") or "/"
     # Route specific limits per minute (generous bounds for dev/tests, strict on auth/AI)
     if (
-        path.startswith("/api/auth/login")
-        or path.startswith("/api/auth/register")
-        or path.startswith("/api/auth/forgot-password")
-        or path.startswith("/api/auth/reset-password")
-        or path.startswith("/api/auth/verify-email")
-        or path.startswith("/api/auth/resend-verification")
+        norm_path.startswith("/api/auth/login")
+        or norm_path.startswith("/api/auth/register")
+        or norm_path.startswith("/api/auth/forgot-password")
+        or norm_path.startswith("/api/auth/reset-password")
+        or norm_path.startswith("/api/auth/verify-email")
+        or norm_path.startswith("/api/auth/resend-verification")
     ):
         max_req = 10
-    elif path.startswith("/api/assistant"):
+    elif norm_path.startswith("/api/assistant"):
         max_req = 120
-    elif path.startswith("/api/ingestion/financial/webhook"):
+    elif norm_path.startswith("/api/ingestion/financial/webhook"):
         max_req = 240
     else:
         max_req = 1000
 
     window = 60.0  # 60 seconds
     if (
-        path.startswith("/api/auth/login")
-        or path.startswith("/api/auth/register")
-        or path.startswith("/api/auth/forgot-password")
-        or path.startswith("/api/auth/reset-password")
-        or path.startswith("/api/auth/verify-email")
-        or path.startswith("/api/auth/resend-verification")
+        norm_path.startswith("/api/auth/login")
+        or norm_path.startswith("/api/auth/register")
+        or norm_path.startswith("/api/auth/forgot-password")
+        or norm_path.startswith("/api/auth/reset-password")
+        or norm_path.startswith("/api/auth/verify-email")
+        or norm_path.startswith("/api/auth/resend-verification")
     ):
         bucket = "auth_strict"
-    elif path.startswith("/api/assistant"):
+    elif norm_path.startswith("/api/assistant"):
         bucket = "assistant"
-    elif path.startswith("/api/ingestion/financial/webhook"):
+    elif norm_path.startswith("/api/ingestion/financial/webhook"):
         bucket = "ingestion_webhook"
     else:
-        parts = path.split("/", 3)
+        parts = norm_path.split("/", 3)
         bucket = parts[2] if len(parts) > 2 else "root"
     key = f"{client_ip}:{bucket}"
 
@@ -111,6 +112,11 @@ async def _check_rate_limit(client_ip: str, path: str) -> bool:
             _ip_rate_limits[k] = [t for t in _ip_rate_limits[k] if t > cutoff]
             if not _ip_rate_limits[k]:
                 del _ip_rate_limits[k]
+        # Hard-cap memory even under unique-IP floods where timestamps haven't expired yet
+        if len(_ip_rate_limits) > _MAX_STORED_IPS:
+            excess = len(_ip_rate_limits) - _MAX_STORED_IPS
+            for k in list(_ip_rate_limits.keys())[:excess]:
+                _ip_rate_limits.pop(k, None)
 
     return True
 
@@ -174,20 +180,27 @@ async def security_and_limit_middleware(request: Request, call_next):
     try:
         # 1. Enforce payload size limits
         content_length = request.headers.get("content-length")
-        if content_length:
+        if content_length is not None:
             try:
                 length = int(content_length)
-                is_upload = request.url.path.startswith("/api/entries/upload-csv") or "/voice/" in request.url.path
-                max_bytes = 35 * 1024 * 1024 if is_upload else 5 * 1024 * 1024
-                if length > max_bytes:
-                    resp = JSONResponse(
-                        status_code=413,
-                        content={"detail": f"Request body too large. Maximum allowed size is {max_bytes // (1024 * 1024)}MB."},
-                    )
-                    _attach_security_headers(resp, request_id, is_https)
-                    return resp
             except ValueError:
-                pass
+                length = -1
+            if length < 0:
+                resp = JSONResponse(
+                    status_code=400,
+                    content={"detail": "Invalid Content-Length header."},
+                )
+                _attach_security_headers(resp, request_id, is_https)
+                return resp
+            is_upload = request.url.path.startswith("/api/entries/upload-csv") or "/voice/" in request.url.path
+            max_bytes = 35 * 1024 * 1024 if is_upload else 5 * 1024 * 1024
+            if length > max_bytes:
+                resp = JSONResponse(
+                    status_code=413,
+                    content={"detail": f"Request body too large. Maximum allowed size is {max_bytes // (1024 * 1024)}MB."},
+                )
+                _attach_security_headers(resp, request_id, is_https)
+                return resp
 
         # 2. Enforce Rate Limiting (skip liveness/readiness probes)
         if request.url.path not in ("/health", "/"):

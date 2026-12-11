@@ -100,8 +100,8 @@ class BriefingService:
                     payload = json.loads(existing.payload_json)
                     payload["is_read"] = existing.is_read
                     return payload
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to load cached morning briefing for user_id=%s: %s", user_id, exc)
 
         # 2. Extract recent data for generation
         yesterday_date = ref_date - timedelta(days=1)
@@ -111,6 +111,7 @@ class BriefingService:
         wake_time_str = None
         resting_hr = None
         recent_bedtimes: List[Optional[str]] = []
+        recent_dates: List[date] = []
         energy_level = None
         steps_yesterday = 0
         entries = []
@@ -136,13 +137,17 @@ class BriefingService:
                         bedtime_str = yest_e.sleep_bedtime.strftime("%H:%M")
                     resting_hr = yest_e.resting_heart_rate
                     if yest_e.energy_level is not None:
-                        energy_level = int(yest_e.energy_level)
+                        # DailyEntry stores energy_level on a 1-5 scale; risk_forecaster expects 1-10.
+                        raw_e = int(yest_e.energy_level)
+                        energy_level = raw_e * 2 if raw_e <= 5 else raw_e
                     steps_yesterday = int(yest_e.steps)
 
-                    recent_bedtimes = list(reversed([
+                    recent_slice = list(reversed(entries[:7]))
+                    recent_bedtimes = [
                         e.sleep_bedtime.strftime("%H:%M") if e.sleep_bedtime else None
-                        for e in entries[:7]
-                    ]))
+                        for e in recent_slice
+                    ]
+                    recent_dates = [e.date for e in recent_slice]
 
                     if bedtime_str:
                         bed_h, bed_m = (int(part) for part in bedtime_str.split(":"))
@@ -168,8 +173,8 @@ class BriefingService:
                             "intervention_rule": active_exp.intervention_rule,
                             "adhered_yesterday": True,
                         }
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to extract morning briefing telemetry for user_id=%s: %s", user_id, exc)
 
         if not entries:
             raise HTTPException(
@@ -192,8 +197,8 @@ class BriefingService:
                         monthly_budget = float(u_obj.monthly_budget)
                     if getattr(u_obj, "currency", None):
                         currency = str(u_obj.currency).upper()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to fetch user profile for morning briefing user_id=%s: %s", user_id, exc)
 
         current_spend = 0.0
         current_discretionary_spend = 0.0
@@ -227,8 +232,8 @@ class BriefingService:
                         # DailyEntry does not record discretionary status; leave it
                         # unknown instead of inventing a split.
                         current_discretionary_spend = 0.0
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to calculate MTD spending for morning briefing user_id=%s: %s", user_id, exc)
 
         # 4. Generate composite risk
         risk_f = generate_composite_risk_forecast(
@@ -243,6 +248,7 @@ class BriefingService:
             steps_yesterday=steps_yesterday,
             as_of_date=ref_date,
             currency=currency,
+            recent_dates=recent_dates,
         )
 
         # 5. Synthesize morning briefing
@@ -303,7 +309,7 @@ class BriefingService:
                 new_b.is_read = False
                 await db.commit()
             except Exception as exc:
-                logger.warning("Failed to persist daily morning briefing for user_id=%s: %s", user_id, exc)
+                logger.warning("Failed to persist weekly review for user_id=%s: %s", user_id, exc)
                 try:
                     await db.rollback()
                 except Exception:
@@ -342,8 +348,8 @@ class BriefingService:
                     payload = json.loads(existing.payload_json)
                     payload["is_read"] = existing.is_read
                     return payload
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to load cached weekly review for user_id=%s: %s", user_id, exc)
 
         user_name = "LifeLens Member"
         monthly_budget = 35000.0
@@ -356,8 +362,8 @@ class BriefingService:
                         user_name = u_obj.full_name.split()[0]
                     if getattr(u_obj, "monthly_budget", None) and float(u_obj.monthly_budget) > 0:
                         monthly_budget = float(u_obj.monthly_budget)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to load user profile for weekly review user_id=%s: %s", user_id, exc)
 
         # Build entries list
         entries_data: List[Dict[str, Any]] = []
@@ -377,7 +383,7 @@ class BriefingService:
                         days_in_month = calendar.monthrange(r.date.year, r.date.month)[1]
                         daily_budget = monthly_budget / days_in_month
                         s_sc = compute_sleep_score(float(r.sleep_hours), int(r.sleep_quality))
-                        p_sc = compute_productivity_score(float(r.deep_work_hours), float(r.screen_time_hours))
+                        p_sc = compute_productivity_score(float(r.deep_work_hours), r.tasks_completed)
                         a_sc = compute_activity_index(int(r.steps), None)
                         f_sc = compute_finance_score(float(r.daily_spend), daily_budget)
                         mood_val = int(r.mood_score) if r.mood_score is not None else None
@@ -396,8 +402,8 @@ class BriefingService:
                         "daily_spend": float(r.daily_spend),
                         "life_score": round(ls, 1),
                     })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to build weekly entries for user_id=%s: %s", user_id, exc)
 
         if not entries_data:
             raise HTTPException(
@@ -425,8 +431,8 @@ class BriefingService:
                 disc_val = r_disc.scalar_one_or_none()
                 if disc_val and float(disc_val) > 0:
                     actual_discretionary = float(disc_val)
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to fetch weekly discretionary spend for user_id=%s: %s", user_id, exc)
 
         if actual_discretionary <= 0.0:
             # Transaction-level discretionary data is unavailable; do not invent
@@ -483,7 +489,7 @@ class BriefingService:
                 new_b.is_read = False
                 await db.commit()
             except Exception as exc:
-                logger.warning("Failed to persist daily morning briefing for user_id=%s: %s", user_id, exc)
+                logger.warning("Failed to persist weekly review for user_id=%s: %s", user_id, exc)
                 try:
                     await db.rollback()
                 except Exception:
@@ -522,9 +528,10 @@ class BriefingService:
                         budget = float(u_obj.monthly_budget)
                     if getattr(u_obj, "currency", None):
                         currency = str(u_obj.currency).upper()
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to load user profile for risk forecast user_id=%s: %s", user_id, exc)
         recent_bedtimes: List[Optional[str]] = []
+        recent_dates: List[date] = []
         entries = []
 
         if DailyEntry is not None and select is not None and db is not None:
@@ -545,13 +552,17 @@ class BriefingService:
                     if yest.sleep_bedtime:
                         bedtime_str = yest.sleep_bedtime.strftime("%H:%M")
                     if yest.energy_level is not None:
-                        energy_level = int(yest.energy_level)
+                        # DailyEntry stores energy_level on a 1-5 scale; risk_forecaster expects 1-10.
+                        raw_e = int(yest.energy_level)
+                        energy_level = raw_e * 2 if raw_e <= 5 else raw_e
                     steps_yesterday = int(yest.steps)
 
-                    recent_bedtimes = list(reversed([
+                    recent_slice = list(reversed(entries[:7]))
+                    recent_bedtimes = [
                         e.sleep_bedtime.strftime("%H:%M") if e.sleep_bedtime else None
-                        for e in entries[:7]
-                    ]))
+                        for e in recent_slice
+                    ]
+                    recent_dates = [e.date for e in recent_slice]
 
                     for e in entries:
                         if int(e.steps) < 1000:
@@ -564,8 +575,8 @@ class BriefingService:
                     # DailyEntry has no discretionary flag; unknown until
                     # transaction-level data is available below.
                     current_discretionary = 0.0
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to fetch daily entries for risk forecast user_id=%s: %s", user_id, exc)
 
         if not entries:
             raise HTTPException(
@@ -595,8 +606,8 @@ class BriefingService:
                 if spend_row and (spend_row[0] > 0 or spend_row[1] > 0):
                     current_spend = float(spend_row[0])
                     current_discretionary = float(spend_row[1])
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to fetch MTD spending for risk forecast user_id=%s: %s", user_id, exc)
 
         return generate_composite_risk_forecast(
             sleep_hours=sleep_hours,
@@ -612,6 +623,7 @@ class BriefingService:
             scheduled_deep_work_hours=scheduled_deep_work,
             as_of_date=ref_date,
             currency=currency,
+            recent_dates=recent_dates,
         )
 
     @staticmethod
@@ -634,6 +646,7 @@ class BriefingService:
                         DailyEntry.sleep_quality,
                         DailyEntry.steps,
                         DailyEntry.deep_work_hours,
+                        DailyEntry.tasks_completed,
                         DailyEntry.screen_time_hours,
                         DailyEntry.social_media_hours,
                         DailyEntry.daily_spend,
@@ -646,6 +659,11 @@ class BriefingService:
                 res = await db.execute(stmt)
                 rows = res.all()
                 for r in rows:
+                    prod_score = (
+                        compute_productivity_score(float(r.deep_work_hours), r.tasks_completed)
+                        if compute_productivity_score
+                        else round(min(float(r.deep_work_hours) / 8.0, 1.0) * 90.0, 2)
+                    )
                     entries_data.append({
                         "date": r.date.isoformat(),
                         "sleep_hours": float(r.sleep_hours),
@@ -657,10 +675,10 @@ class BriefingService:
                         "daily_spend": float(r.daily_spend),
                         "mood_score": int(r.mood_score) if r.mood_score is not None else None,
                         "energy_level": int(r.energy_level) if r.energy_level is not None else None,
-                        "productivity_score": 70.0 + (float(r.deep_work_hours) * 5.0),
+                        "productivity_score": prod_score,
                     })
-            except Exception:
-                pass
+            except Exception as exc:
+                logger.warning("Failed to fetch correlation history for user_id=%s: %s", user_id, exc)
 
         return await asyncio.to_thread(
             find_dynamic_correlations, entries_data, min_sample_size=min_sample_size
