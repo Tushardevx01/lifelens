@@ -39,6 +39,8 @@ _REDIS_TEST_KEY_PREFIXES = (
     "login_lock:",
     "pwd_reset:",
     "email_verify:",
+    "test_tok:",
+    "test_exp:",
     "revoked_refresh:",
     "webhook_replay:",
     "user_sess:",

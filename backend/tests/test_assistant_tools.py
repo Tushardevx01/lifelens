@@ -158,8 +158,9 @@ async def test_life_score_uses_stored_features(db: AsyncSession, test_user):
 
 
 async def test_assistant_chat_reports_real_score(
-    client: AsyncClient, db: AsyncSession, test_user, auth_headers
+    client: AsyncClient, db: AsyncSession, test_user, auth_headers, monkeypatch
 ):
+    monkeypatch.setattr("app.ai.agent.gemini_service.is_configured", lambda: False)
     await _seed(db, test_user.id)
 
     response = await client.post(
@@ -175,8 +176,9 @@ async def test_assistant_chat_reports_real_score(
 
 
 async def test_assistant_chat_does_not_invent_data(
-    client: AsyncClient, test_user, auth_headers
+    client: AsyncClient, test_user, auth_headers, monkeypatch
 ):
+    monkeypatch.setattr("app.ai.agent.gemini_service.is_configured", lambda: False)
     response = await client.post(
         "/api/assistant/chat",
         json={"message": "Give me a LifeScore overview"},

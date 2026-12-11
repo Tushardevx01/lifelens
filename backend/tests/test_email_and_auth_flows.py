@@ -56,12 +56,16 @@ class TestProductionEmailSettings:
 
 class TestTokenStore:
     @pytest.mark.asyncio
-    async def test_store_hashes_key_and_consumes_once(self):
+    async def test_store_hashes_key_and_consumes_once(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
+        monkeypatch.setattr("app.utils.token_store.get_redis_client", AsyncMock(return_value=None))
         store = TokenStore(prefix="test_tok", ttl_seconds=60)
         raw_token = "secret-raw-token-123"
         await store.store(raw_token, "user-abc")
 
         # Raw token must not appear as a plain key in memory
+        assert len(store._mem_tokens) == 1
         assert raw_token not in store._mem_tokens
         assert await store.consume(raw_token) == "user-abc"
         # One-time use
@@ -69,8 +73,11 @@ class TestTokenStore:
 
     @pytest.mark.asyncio
     async def test_expired_token_returns_none(self, monkeypatch):
+        from unittest.mock import AsyncMock
+
         now = [1000.0]
         monkeypatch.setattr("app.utils.token_store.time.monotonic", lambda: now[0])
+        monkeypatch.setattr("app.utils.token_store.get_redis_client", AsyncMock(return_value=None))
         store = TokenStore(prefix="test_exp", ttl_seconds=10)
         await store.store("tok-1", "user-1")
         now[0] = 1015.0
